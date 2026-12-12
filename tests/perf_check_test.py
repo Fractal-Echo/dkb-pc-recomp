@@ -116,6 +116,23 @@ class PerfCheck(unittest.TestCase):
         r = self.analyse('[host] something else\n')
         self.assertEqual((r['verdict'], r['windows'], r['fps']), ('no data', 0, None))
 
+    def test_summary_only_log_reports_settings_and_fps(self):
+        path = self.write('summary.log', (
+            '[host] Bananza resolution: virtual display 2880x1620, camera aspect 1.777778, ultrawide off\n'
+            '[host] gfx: present mode mailbox (DKB_VK_PRESENT=mailbox)\n'
+            '[host] gfx: present mode mailbox (DKB_VK_PRESENT=mailbox)\n'
+            '[host] gfx: present mode fifo (DKB_VK_PRESENT=fifo)\n'
+            '[host] frametime: exit: 1920 frames in 33.8 s, mean 56.7 fps, 1% low 20.0 fps\n'
+        ))
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(pc.main([str(path), '--fail']), 1)
+        text = out.getvalue()
+        self.assertIn('virtual display 2880x1620', text)
+        self.assertIn('present modes mailbox -> fifo', text)
+        self.assertIn('56.7 fps mean, 20.0 fps 1% low', text)
+        self.assertIn('DKB_TRACE=perf', text)
+
     def test_host_call_refusals_per_frame(self):
         text = log(STEADY, STEADY) + ('[host] kernel: frame 60: asynchronous preemption: 1 interrupted, 1 cores given '
                                       'up there; refused: 60 in a host call, 0 outside game code, 0 preemption disabled\n'

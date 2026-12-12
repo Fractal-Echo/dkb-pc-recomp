@@ -7,6 +7,7 @@
 
 It reads the lines runtime/perf.c writes every 60 presents ("perf: frame N: interval avg ..." and its "gpu avg" line), the
 kernel's preemption statistics ("kernel: frame N: asynchronous preemption ...") and the 60-second frametime summaries.
+It reports the virtual display and present mode changes so runs taken with different settings can be identified.
 A window is slow when its mean interval is longer than 1000 / --min-fps ms. Consecutive slow windows form an episode, and
 each episode gets the cause most of its windows show, checked in this order:
 
@@ -46,6 +47,9 @@ KERNEL = re.compile(r'kernel: frame (?P<frame>\d+): asynchronous preemption: (?P
 SUMMARY = re.compile(r'frametime: (?P<what>60 s|exit): (?P<frames>\d+) frames in (?P<secs>[\d.]+) s, mean (?P<fps>[\d.]+) '
                      r'fps, 1% low (?P<low>[\d.]+) fps')
 
+VIRTUAL_DISPLAY = re.compile(r'Bananza resolution: virtual display (\d+x\d+)')
+PRESENT_MODE = re.compile(r'gfx: present mode (\w+) \(DKB_VK_PRESENT=')
+
 CAUSES = ('compile', 'texture', 'gpu', 'render-cpu', 'game-cpu')
 HINTS = {
     'compile': 'shader translation or pipeline builds: expected on a first run with a new translator; on a warm cache, '
@@ -60,8 +64,9 @@ HINTS = {
 
 
 def parse(path):
-    """Windows of one log: [{frame, avg, max, shares..., gpu, bound, host_calls}], plus its frametime summaries."""
+    """Read one log's performance windows, frametime summaries and display settings."""
     windows, gpu, kernel, summaries = {}, {}, [], []
+    virtual_display, present_modes = None, []
     with open(path, encoding='utf-8', errors='replace') as f:
         for line in f:
             if 'perf: frame' in line:
@@ -86,6 +91,11 @@ def parse(path):
                 if m:
                     summaries.append(dict(what=m['what'], frames=int(m['frames']), secs=float(m['secs']),
                                           fps=float(m['fps']), low=float(m['low'])))
+            elif m := VIRTUAL_DISPLAY.search(line):
+                virtual_display = m[1]
+            elif m := PRESENT_MODE.search(line):
+                if not present_modes or m[1] != present_modes[-1]:
+                    present_modes.append(m[1])
     out, prev_total = [], 0.0
     for frame in sorted(windows):
         w = windows[frame]
@@ -103,7 +113,7 @@ def parse(path):
         elif len(before) == 1:
             w['host_calls'] = before[0][1] / max(1, before[0][0])
         out.append(w)
-    return out, summaries
+    return out, summaries, dict(virtual_display=virtual_display, present_modes=present_modes)
 
 
 def cause(w):
@@ -120,7 +130,7 @@ def cause(w):
 
 
 def analyse(path, min_fps, hitch_ms, skip_world, major_windows=3):
-    windows, summaries = parse(path)
+    windows, summaries, display = parse(path)
     budget = 1000.0 / min_fps
     played = [w for w in windows if w['world'] is None or w['world'] >= skip_world]
     for w in played:
@@ -155,7 +165,7 @@ def analyse(path, min_fps, hitch_ms, skip_world, major_windows=3):
         fps=_fps(played), slow_windows=slow, slow_share=slow / len(played) if played else 0.0,
         steady_host_calls=_mean(w['host_calls'] for w in steady),
         hitches=len(hitches), worst_ms=max((w['max'] for w in played), default=None),
-        episodes=episodes, summaries=summaries)
+        episodes=episodes, summaries=summaries, display=display)
 
 
 def _mean(values):
@@ -174,9 +184,23 @@ def _f(v, fmt='{:.1f}', none='-'):
 
 
 def report(r, budget_ms, out):
-    out(f'{r["log"]}: {r["verdict"]}, {_f(r["fps"])} fps over {r["windows"]} windows'
-        f' ({r["skipped"]} before the skip), {r["slow_windows"]} slow ({r["slow_share"] * 100:.0f}%), '
-        f'{r["hitches"]} with a frame over the hitch limit, worst frame {_f(r["worst_ms"], "{:.0f}")} ms')
+    if r['windows']:
+        out(f'{r["log"]}: {r["verdict"]}, {_f(r["fps"])} fps over {r["windows"]} windows'
+            f' ({r["skipped"]} before the skip), {r["slow_windows"]} slow ({r["slow_share"] * 100:.0f}%), '
+            f'{r["hitches"]} with a frame over the hitch limit, worst frame {_f(r["worst_ms"], "{:.0f}")} ms')
+    else:
+        out(f'{r["log"]}: no performance windows after filtering')
+    display = r['display']
+    if display['virtual_display']:
+        out(f'  virtual display {display["virtual_display"]}')
+    if display['present_modes']:
+        out('  present modes ' + ' -> '.join(display['present_modes']))
+    if not r['windows']:
+        for summary in r['summaries']:
+            out(f'  {summary["what"]}: {summary["frames"]} frames in {summary["secs"]:.1f} s, '
+                f'{summary["fps"]:.1f} fps mean, {summary["low"]:.1f} fps 1% low')
+        if not r['skipped']:
+            out('  use DKB_TRACE=perf in both runs for a per-window analysis')
     for e in r['episodes']:
         world = '' if e['world'][0] is None else f', world {e["world"][0]:.1f}-{e["world"][1]:.1f} s'
         mix = ', '.join(f'{c} {n}' for c, n in e['causes'].items())
