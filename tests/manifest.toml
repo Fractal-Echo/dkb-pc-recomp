@@ -1288,6 +1288,13 @@ area = "shaders"
 cmd = ["{python}", "tests/xlate_storage_guard_test.py"]
 
 [[test]]
+name = "crash-summary"
+tier = 1
+area = "os"
+cmd = ["{python}", "tests/crash_summary_test.py", "--cc", "{cc}", "--out", "{out}"]
+paths = ["runtime/main.c", "runtime/host.h", "runtime/platform/platform.h", "tests/crash_summary_test.py"]
+
+[[test]]
 name = "runtime-sources"
 tier = 0
 area = "tools"
