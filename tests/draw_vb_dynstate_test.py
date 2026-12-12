@@ -331,6 +331,7 @@ struct GfxShader {
     uint32_t in_mask;
     GfxShaderIo in_io[32];
     uint32_t out_mask;
+    uint32_t out_unstored;   // components of outputs 0-7 the stage never stores to, four bits each
 };
 
 uint32_t gfx_shader_inputs(const GfxShader *s, GfxShaderIo out[32]) {
@@ -342,6 +343,8 @@ uint32_t gfx_shader_outputs(const GfxShader *s, GfxShaderIo out[32]) {
     if (out) memset(out, 0, sizeof(GfxShaderIo) * 32);
     return s->out_mask;
 }
+
+uint32_t gfx_shader_output_components(const GfxShader *s) { return ~s->out_unstored; }
 
 VkFormat vk_vertex_format(int nvn_fmt, int *unsupported) {
     if (unsupported) *unsupported = 0;
@@ -683,6 +686,7 @@ static void test_dynamic_state_pruning(void) {
     GfxShader fs2 = {.out_mask = 0x3u};   // same outputs as fs1 -> skip all blend calls!
     GfxShader fs3 = {.out_mask = 0x1u};   // different outputs -> emit ONLY wm!
     GfxShader fs_all = {.out_mask = 0xffu};
+    GfxShader fs_part = {.out_mask = 0xffu, .out_unstored = 0x90u};   // as fs_all, but output 1 stores only G and B
 
     VkPipeState p, s;
     memset(&p, 0, sizeof p);
@@ -750,6 +754,21 @@ static void test_dynamic_state_pruning(void) {
     vk_pipeline_set_dynamic_from(VK_NULL_HANDLE, &s, &p);
     assert_hw_matches_full(&s);
     assert(g_calls.c_wm == 1 && g_calls.c_en == 0 && g_calls.c_eq == 0);
+    p = s;
+
+    /* 5b. Same output map, other stored components (issue #524): emits ONLY wm, the unstored components cleared! */
+    s = p; s.fs = &fs_part;
+    memset(&g_calls, 0, sizeof g_calls);
+    vk_pipeline_set_dynamic_from(VK_NULL_HANDLE, &s, &p);
+    assert_hw_matches_full(&s);
+    assert(g_calls.c_wm == 1 && g_calls.c_en == 0 && g_calls.c_eq == 0 && g_hw.wm[1] == 0x6 && g_hw.wm[0] == 0xf);
+    p = s;
+
+    s = p; s.fs = &fs_all;   // and back: the two stages differ only in the components
+    memset(&g_calls, 0, sizeof g_calls);
+    vk_pipeline_set_dynamic_from(VK_NULL_HANDLE, &s, &p);
+    assert_hw_matches_full(&s);
+    assert(g_calls.c_wm == 1 && g_calls.c_en == 0 && g_calls.c_eq == 0 && g_hw.wm[1] == 0xf);
     p = s;
 
     /* 6. Dual-source SRC1 toggle with same fs & same chmask: emits eq AND wm (clears target 1 wmask)! */
@@ -889,6 +908,7 @@ def main():
         extract_function(pipe_src, 'static int target_count('),
         extract_function(pipe_src, 'static int is_src1('),
         extract_function(pipe_src, 'static int uses_src1('),
+        extract_function(pipe_src, 'static uint32_t fs_components('),
         extract_function(pipe_src, 'static inline uint32_t target_wmask_with('),
         extract_function(pipe_src, 'static int vertex_input_same('),
         extract_function(pipe_src, 'void vk_pipeline_set_dynamic_from('),

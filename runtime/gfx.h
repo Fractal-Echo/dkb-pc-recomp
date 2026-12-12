@@ -162,6 +162,9 @@ const Nvn2C0Layout *gfx_shader_c0_layout(const GfxShader *s);
 uint32_t gfx_shader_slot_mask(const GfxShader *s);                    // texture/image slots whose type its translation read
 uint32_t gfx_shader_inputs(const GfxShader *s, GfxShaderIo io[32]);    // Input Locations (VS attributes, FS varyings) as a mask
 uint32_t gfx_shader_outputs(const GfxShader *s, GfxShaderIo io[32]);   // Output Locations (VS varyings, FS colour targets)
+// FS: four bits per colour output 0-7, set for each component the module can store to; all set for other stages and
+// wherever the scan is unsure (spirv_out_components.h).
+uint32_t gfx_shader_output_components(const GfxShader *s);
 void gfx_shader_local_size(const GfxShader *s, uint32_t local[3]);     // CS: the LocalSize execution mode; 1, 1, 1 otherwise
 
 // ---- back end (gfx_null.c, vk_*.c).
