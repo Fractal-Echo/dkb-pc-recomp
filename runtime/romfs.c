@@ -828,6 +828,10 @@ static void keys_prompts_init(void) {
     input_map_face_spec_cfg(input_pad_layout_pick(layout, 0), spec);
     const char *style = cfg_value("DKB_PAD_PROMPTS");
     if (!strcasecmp(style, "keyboard")) {   // the key each button has, from tools/dkb_ps_prompts.py --keyboard
+        if (romfs_keyboard_prompts_state() == 2) {
+            rt_log("RomFS overlay: keyboard prompts were made for other bindings. Run setup again to rebuild them");
+            return;
+        }
         if (snprintf(dir, sizeof dir, "%s/romfs-patches-keyboard", index_dir) < (int)sizeof dir &&
             snprintf(manifest, sizeof manifest, "%s/manifest.tsv", dir) < (int)sizeof manifest &&
             plat_file_exists(manifest)) {

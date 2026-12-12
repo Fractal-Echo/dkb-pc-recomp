@@ -1486,14 +1486,14 @@ class WideLayouts(Step):
 
 
 def bind_lines(ctx):
-    """The bind_ lines of the install's dkb.ini (not bind_skip, which is no key binding), sorted: what the keyboard prompts
-    are made from. Nothing when there is no dkb.ini (the default keys)."""
+    """The bind_ lines of the install's dkb.ini, in order because later bindings can override earlier ones.
+    Ignore bind_skip, which is no key binding. No dkb.ini means the default keys."""
     try:
         text = (ctx.dest / 'dkb.ini').read_text(encoding='utf-8-sig', errors='replace')
     except OSError:
         return []
-    return sorted(line.strip() for line in text.splitlines()
-                  if line.strip().lower().startswith('bind_') and not line.strip().lower().startswith('bind_skip'))
+    return [line for line in map(str.strip, text.splitlines())
+            if line.lower().startswith('bind_') and not line.lower().startswith('bind_skip')]
 
 
 class PadPrompts(Step):
