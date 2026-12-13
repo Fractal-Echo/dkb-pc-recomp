@@ -400,6 +400,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_PAD_PROMPTS_KEYBOARD_SETUP] = "Keyboard prompts need the setup run again (or tools/dkb_ps_prompts.py --keyboard)",
     [UI_MENU_STICK_DEADZONE] = "Stick dead zone",
     [UI_MENU_STICK_DEADZONE_DESC] = "Sets how far either stick must move before it registers. Raise it if the character or camera drifts.",
+    [UI_MENU_TRIGGER_THRESHOLD] = "Trigger threshold",
+    [UI_MENU_TRIGGER_THRESHOLD_DESC] = "How far ZL and ZR must be pressed to count as pressed. Lower reacts sooner.",
     [UI_MENU_PAD_BACKGROUND] = "Controller input in background",
     [UI_MENU_PAD_BACKGROUND_DESC] = "On: the controller keeps playing while another window is in front.\n\n"
                                    "Off: the game ignores the controller until its window is in front again, as it does with the keyboard. "
@@ -966,6 +968,8 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_PAD_PROMPTS_KEYBOARD_SETUP] = "Для подсказок клавиатуры нужно снова запустить установку (или tools/dkb_ps_prompts.py --keyboard)",
     [UI_MENU_STICK_DEADZONE] = "Мёртвая зона стиков",
     [UI_MENU_STICK_DEADZONE_DESC] = "Насколько нужно отклонить стик геймпада, чтобы игра это заметила. Увеличьте, если персонаж или камера двигаются сами.",
+    [UI_MENU_TRIGGER_THRESHOLD] = "Порог триггеров",
+    [UI_MENU_TRIGGER_THRESHOLD_DESC] = "Насколько нужно нажать ZL и ZR, чтобы нажатие засчиталось. Чем ниже, тем раньше срабатывают.",
     [UI_MENU_COOP] = "Совместная игра",
     [UI_MENU_COOP_DESC] = "Вкл.: второй подключённый геймпад может управлять игроком 2.\n\n"
         "Выкл.: новый геймпад может перехватить управление игроком 1. Переподключите уже подключённый геймпад "
@@ -1547,6 +1551,8 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_PAD_LAYOUT_PROMPTS_RESTART] = "重启后提示才会改变",
     [UI_MENU_STICK_DEADZONE] = "摇杆死区",
     [UI_MENU_STICK_DEADZONE_DESC] = "设置摇杆需要移动多远才开始响应。角色或镜头自行偏移时调高。",
+    [UI_MENU_TRIGGER_THRESHOLD] = "扳机阈值",
+    [UI_MENU_TRIGGER_THRESHOLD_DESC] = "ZL 和 ZR 需要按下多深才算按下。数值越低，响应越早。",
     [UI_MENU_PAD_BACKGROUND] = "后台接收手柄输入",
     [UI_MENU_PAD_BACKGROUND_DESC] = "开：其他窗口在前台时手柄仍可操作。\n\n关：窗口不在前台时游戏忽略手柄，与键盘一致。窗口恢复时按住的按键在松开后才算一次。",
     [UI_MENU_MOUSE_CAMERA] = "鼠标直接控制镜头",
@@ -2293,6 +2299,8 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
     [UI_MENU_PAD_PROMPTS_KEYBOARD_SETUP] = "As indicações de teclado exigem executar a instalação de novo (ou tools/dkb_ps_prompts.py --keyboard)",
     [UI_MENU_STICK_DEADZONE] = "Zona morta do analógico",
     [UI_MENU_STICK_DEADZONE_DESC] = "Define quanto um analógico precisa se mover para ser registrado. Aumente se o personagem ou a câmera andar sozinho.",
+    [UI_MENU_TRIGGER_THRESHOLD] = "Limiar dos gatilhos",
+    [UI_MENU_TRIGGER_THRESHOLD_DESC] = "Quanto ZL e ZR precisam ser pressionados para contar como pressionados. Valores menores reagem mais cedo.",
     [UI_MENU_PAD_BACKGROUND] = "Controle em segundo plano",
     [UI_MENU_PAD_BACKGROUND_DESC] = "Ligado: o controle continua funcionando enquanto outra janela está na frente.\n\n"
                                    "Desligado: o jogo ignora o controle até a janela voltar para a frente, como faz com o teclado. "

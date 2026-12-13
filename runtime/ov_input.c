@@ -257,6 +257,15 @@ static void rumble_cfg(void) {
 }
 static uint16_t motor(float a) { return rumble_motor(a, rumble_curve, rumble_strength); }
 
+// Strength and curve for RenHDrum's amplitudes. They are applied relative to their defaults (1.3 and 0.6), so the
+// default settings pass the game's values through unchanged, as before these sliders reached the HD path, while a
+// moved slider still scales or reshapes them. Frequencies are not touched.
+static float hd_amp(float a) {
+    if (!(a > 0)) return 0;
+    float r = powf(a, rumble_curve / 0.6f) * (rumble_strength / 1.3f);
+    return r < 1 ? r : 1;
+}
+
 static uint32_t pad_style_index(void) { return ov_handheld() ? STYLE_INDEX_HANDHELD : STYLE_INDEX_FULL_KEY; }
 
 // The SDK's id check (utility functions): players 1-8, other (0x10) and handheld (0x20); the public functions abort
@@ -405,9 +414,10 @@ static void play(int side, const VibrationValue *v) {
         rt_log("hid: first non-zero vibration from the game: %s %.2f@%.0f Hz %.2f@%.0f Hz", side ? "right" : "left",
                (double)c.amp_low, (double)c.freq_low, (double)c.amp_high, (double)c.freq_high);
     uint64_t now = kern_now_ns();
+    rumble_cfg();
     plat_mutex_lock(&vib_lock);
-    if (side < 2) {   // player 1, raw values; PermitVibration(false) silences RenHDrum too
-        if (vib_allowed) input_hd_vibration(side, c.amp_low, c.freq_low, c.amp_high, c.freq_high);
+    if (side < 2) {   // player 1; PermitVibration(false) silences RenHDrum too
+        if (vib_allowed) input_hd_vibration(side, hd_amp(c.amp_low), c.freq_low, hd_amp(c.amp_high), c.freq_high);
         else input_hd_vibration(side, 0, 160, 0, 320);
     }
     vib_last[side] = c;
