@@ -4,9 +4,11 @@
     python tools/perf_check.py run1.out run2.out --min-fps 50 --hitch-ms 100
     python tools/perf_check.py --group off='runs/gs0-*.out' --group on='runs/gs1-*.out'
     python tools/perf_check.py scenario.out --fail            exit 1 when a run has a slowdown (scripted scenarios)
+    python tools/perf_check.py slow.log --respect-frame-limit  use the logged limits when assessing a capped run
 
 It reads the lines runtime/perf.c writes every 60 presents ("perf: frame N: interval avg ..." and its "gpu avg" line), the
 kernel's preemption statistics ("kernel: frame N: asynchronous preemption ...") and the 60-second frametime summaries.
+It reports the virtual display and present mode changes so runs taken with different settings can be identified.
 A window is slow when its mean interval is longer than 1000 / --min-fps ms. Consecutive slow windows form an episode, and
 each episode gets the cause most of its windows show, checked in this order:
 
@@ -46,6 +48,10 @@ KERNEL = re.compile(r'kernel: frame (?P<frame>\d+): asynchronous preemption: (?P
 SUMMARY = re.compile(r'frametime: (?P<what>60 s|exit): (?P<frames>\d+) frames in (?P<secs>[\d.]+) s, mean (?P<fps>[\d.]+) '
                      r'fps, 1% low (?P<low>[\d.]+) fps')
 
+VIRTUAL_DISPLAY = re.compile(r'Bananza resolution: virtual display (\d+x\d+)')
+PRESENT_MODE = re.compile(r'gfx: present mode (\w+) \(DKB_VK_PRESENT=')
+FRAME_LIMIT = re.compile(r'frame rate: (?:no limit|limit (?:(?P<fps>[1-9][0-9]*) fps\s*$|[^\n]*))')
+
 CAUSES = ('compile', 'texture', 'gpu', 'render-cpu', 'game-cpu')
 HINTS = {
     'compile': 'shader translation or pipeline builds: expected on a first run with a new translator; on a warm cache, '
@@ -60,8 +66,10 @@ HINTS = {
 
 
 def parse(path):
-    """Windows of one log: [{frame, avg, max, shares..., gpu, bound, host_calls}], plus its frametime summaries."""
+    """Read one log's performance windows, frametime summaries and display settings."""
     windows, gpu, kernel, summaries = {}, {}, [], []
+    virtual_display, present_modes = None, []
+    frame_limit = None
     with open(path, encoding='utf-8', errors='replace') as f:
         for line in f:
             if 'perf: frame' in line:
@@ -70,6 +78,7 @@ def parse(path):
                     d = m.groupdict()
                     w = {k: float(d[k]) for k in ('avg', 'max', 'pacing', 'fence', 'drain', 'pipeline', 'xlate', 'texture')}
                     w['frame'] = int(d['frame'])
+                    w['frame_limit'] = frame_limit
                     for k in ('translated', 'busy', 'replay', 'world'):
                         w[k] = float(d[k]) if d[k] is not None else None
                     windows[w['frame']] = w
@@ -86,6 +95,13 @@ def parse(path):
                 if m:
                     summaries.append(dict(what=m['what'], frames=int(m['frames']), secs=float(m['secs']),
                                           fps=float(m['fps']), low=float(m['low'])))
+            elif m := VIRTUAL_DISPLAY.search(line):
+                virtual_display = m[1]
+            elif m := PRESENT_MODE.search(line):
+                if not present_modes or m[1] != present_modes[-1]:
+                    present_modes.append(m[1])
+            elif m := FRAME_LIMIT.search(line):
+                frame_limit = int(m['fps']) if m['fps'] else None
     out, prev_total = [], 0.0
     for frame in sorted(windows):
         w = windows[frame]
@@ -103,7 +119,7 @@ def parse(path):
         elif len(before) == 1:
             w['host_calls'] = before[0][1] / max(1, before[0][0])
         out.append(w)
-    return out, summaries
+    return out, summaries, dict(virtual_display=virtual_display, present_modes=present_modes)
 
 
 def cause(w):
@@ -119,18 +135,20 @@ def cause(w):
     return 'game-cpu'
 
 
-def analyse(path, min_fps, hitch_ms, skip_world, major_windows=3):
-    windows, summaries = parse(path)
-    budget = 1000.0 / min_fps
+def analyse(path, min_fps, hitch_ms, skip_world, major_windows=3, *, respect_frame_limit=False):
+    windows, summaries, display = parse(path)
     played = [w for w in windows if w['world'] is None or w['world'] >= skip_world]
     for w in played:
-        w['slow'] = w['avg'] > budget
+        limit = w['frame_limit'] if respect_frame_limit else None
+        target = min(min_fps, limit * min_fps / 60) if limit else min_fps
+        w['budget_ms'] = 1000.0 / target
+        w['slow'] = w['avg'] > w['budget_ms']
         w['cause'] = cause(w) if w['slow'] else None
     episodes, cur = [], None
     for w in played:
         if w['slow']:
-            if cur is None:
-                cur = dict(windows=[])
+            if cur is None or cur['budget_ms'] != w['budget_ms']:
+                cur = dict(windows=[], budget_ms=w['budget_ms'])
                 episodes.append(cur)
             cur['windows'].append(w)
         else:
@@ -144,7 +162,7 @@ def analyse(path, min_fps, hitch_ms, skip_world, major_windows=3):
                  causes={c: n for c, n in counts.items() if n},
                  render_busy_ms=_mean(w['busy'] for w in ws), replay_ms=_mean(w['replay'] for w in ws),
                  gpu_ms=_mean(w['gpu'] for w in ws), host_calls=_mean(w['host_calls'] for w in ws))
-        e['major'] = e['mean_ms'] > 1.5 * budget or e['windows'] >= major_windows or e['worst_ms'] >= 1000
+        e['major'] = e['mean_ms'] > 1.5 * e['budget_ms'] or e['windows'] >= major_windows or e['worst_ms'] >= 1000
     steady = [w for w in played if not w['slow']]
     hitches = [w for w in played if w['max'] > hitch_ms]
     slow = sum(w['slow'] for w in played)
@@ -155,7 +173,7 @@ def analyse(path, min_fps, hitch_ms, skip_world, major_windows=3):
         fps=_fps(played), slow_windows=slow, slow_share=slow / len(played) if played else 0.0,
         steady_host_calls=_mean(w['host_calls'] for w in steady),
         hitches=len(hitches), worst_ms=max((w['max'] for w in played), default=None),
-        episodes=episodes, summaries=summaries)
+        episodes=episodes, summaries=summaries, display=display)
 
 
 def _mean(values):
@@ -173,16 +191,30 @@ def _f(v, fmt='{:.1f}', none='-'):
     return none if v is None else fmt.format(v)
 
 
-def report(r, budget_ms, out):
-    out(f'{r["log"]}: {r["verdict"]}, {_f(r["fps"])} fps over {r["windows"]} windows'
-        f' ({r["skipped"]} before the skip), {r["slow_windows"]} slow ({r["slow_share"] * 100:.0f}%), '
-        f'{r["hitches"]} with a frame over the hitch limit, worst frame {_f(r["worst_ms"], "{:.0f}")} ms')
+def report(r, out):
+    if r['windows']:
+        out(f'{r["log"]}: {r["verdict"]}, {_f(r["fps"])} fps over {r["windows"]} windows'
+            f' ({r["skipped"]} before the skip), {r["slow_windows"]} slow ({r["slow_share"] * 100:.0f}%), '
+            f'{r["hitches"]} with a frame over the hitch limit, worst frame {_f(r["worst_ms"], "{:.0f}")} ms')
+    else:
+        out(f'{r["log"]}: no performance windows after filtering')
+    display = r['display']
+    if display['virtual_display']:
+        out(f'  virtual display {display["virtual_display"]}')
+    if display['present_modes']:
+        out('  present modes ' + ' -> '.join(display['present_modes']))
+    if not r['windows']:
+        for summary in r['summaries']:
+            out(f'  {summary["what"]}: {summary["frames"]} frames in {summary["secs"]:.1f} s, '
+                f'{summary["fps"]:.1f} fps mean, {summary["low"]:.1f} fps 1% low')
+        if not r['skipped']:
+            out('  use DKB_TRACE=perf in both runs for a per-window analysis')
     for e in r['episodes']:
         world = '' if e['world'][0] is None else f', world {e["world"][0]:.1f}-{e["world"][1]:.1f} s'
         mix = ', '.join(f'{c} {n}' for c, n in e['causes'].items())
         out(f'  {"major" if e["major"] else "minor"} frames {e["first_frame"]}-{e["last_frame"]}{world}: '
             f'{e["windows"]} windows at {e["mean_ms"]:.1f} ms '
-            f'(budget {budget_ms:.1f}), worst frame {e["worst_ms"]:.0f} ms; cause {e["cause"]} ({mix})')
+            f'(budget {e["budget_ms"]:.1f}), worst frame {e["worst_ms"]:.0f} ms; cause {e["cause"]} ({mix})')
         detail = [f'render thread busy {_f(e["render_busy_ms"])} ms', f'replay {_f(e["replay_ms"])} ms',
                   f'gpu {_f(e["gpu_ms"], "{:.2f}")} ms']
         if e['host_calls'] is not None:
@@ -201,6 +233,8 @@ def main(argv=None):
     ap.add_argument('--group', action='append', default=[], metavar='NAME=GLOB',
                     help='a named set of logs to compare with the other groups (repeatable)')
     ap.add_argument('--min-fps', type=float, default=50.0, help='a window below this is slow (default 50)')
+    ap.add_argument('--respect-frame-limit', action='store_true',
+                    help='for a logged limit under 60 fps, scale the minimum FPS by limit/60 until the next limit change')
     ap.add_argument('--hitch-ms', type=float, default=100.0, help='a frame longer than this is a hitch (default 100)')
     ap.add_argument('--skip-world', type=float, default=5.0,
                     help='leave out windows before this much game time, in seconds (default 5)')
@@ -225,14 +259,14 @@ def main(argv=None):
     if not groups:
         ap.error('give logs or --group')
 
-    budget = 1000.0 / a.min_fps
     results = {}
     for name, files in groups:
         if name:
             print(f'== {name}')
-        results[name] = [analyse(f, a.min_fps, a.hitch_ms, a.skip_world, a.major_windows) for f in files]
+        results[name] = [analyse(f, a.min_fps, a.hitch_ms, a.skip_world, a.major_windows,
+                                 respect_frame_limit=a.respect_frame_limit) for f in files]
         for r in results[name]:
-            report(r, budget, print)
+            report(r, print)
     named = [(n, rs) for n, rs in results.items() if n]
     if len(named) > 1:
         print('\ngroup       runs  SLOW runs  median fps  slow windows  major episodes by cause')
@@ -249,7 +283,7 @@ def main(argv=None):
                   + (', '.join(f'{c} {k}' for c, k in sorted(by.items(), key=lambda kv: CAUSES.index(kv[0]))) or '-'))
     if a.json:
         a.json.write_text(json.dumps(dict(min_fps=a.min_fps, hitch_ms=a.hitch_ms, skip_world=a.skip_world,
-                                          groups=results), indent=2) + '\n', encoding='utf-8')
+                                          respect_frame_limit=a.respect_frame_limit, groups=results), indent=2) + '\n', encoding='utf-8')
     passing = {'OK', 'HITCHY'} if not a.fail_hitchy else {'OK'}
     bad = [r for rs in results.values() for r in rs if r['verdict'] not in passing]
     return 1 if a.fail and bad else 0

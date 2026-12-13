@@ -116,6 +116,48 @@ class PerfCheck(unittest.TestCase):
         r = self.analyse('[host] something else\n')
         self.assertEqual((r['verdict'], r['windows'], r['fps']), ('no data', 0, None))
 
+    def test_respect_frame_limit_is_opt_in_and_follows_changes(self):
+        text = ('[host] frame rate: limit 30 fps\n'
+                + window(60, 33.33, 6.0, pacing=93)
+                + window(120, 49.0, 8.0, pacing=0)
+                + '[host] frame rate: limit 60 fps\n'
+                + window(180, 33.33, 10.0, pacing=93)
+                + window(240, 16.67, 12.0))
+        path = self.write('caps.log', text)
+        basic = pc.analyse(path, 50.0, 100.0, 0.0)
+        capped = pc.analyse(path, 50.0, 100.0, 0.0, respect_frame_limit=True)
+        self.assertEqual((basic['slow_windows'], capped['slow_windows']), (3, 2))
+        self.assertEqual([(e['first_frame'], e['budget_ms']) for e in capped['episodes']], [(61, 40.0), (121, 20.0)])
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(pc.main([str(path), '--respect-frame-limit']), 0)
+
+    def test_respect_frame_limit_drops_stale_cap_when_switching_to_unlimited(self):
+        text = ('[host] frame rate: limit 30 fps\n'
+                + window(60, 33.33, 6.0, pacing=93)
+                + '[host] frame rate: no limit (unlimited)\n'
+                + window(120, 33.33, 8.0, pacing=0))
+        path = self.write('uncapped.log', text)
+        result = pc.analyse(path, 50.0, 100.0, 0.0, respect_frame_limit=True)
+        self.assertEqual(result['slow_windows'], 1)
+        self.assertEqual(result['episodes'][0]['budget_ms'], 20.0)
+
+    def test_summary_only_log_reports_settings_and_fps(self):
+        path = self.write('summary.log', (
+            '[host] Bananza resolution: virtual display 2880x1620, camera aspect 1.777778, ultrawide off\n'
+            '[host] gfx: present mode mailbox (DKB_VK_PRESENT=mailbox)\n'
+            '[host] gfx: present mode mailbox (DKB_VK_PRESENT=mailbox)\n'
+            '[host] gfx: present mode fifo (DKB_VK_PRESENT=fifo)\n'
+            '[host] frametime: exit: 1920 frames in 33.8 s, mean 56.7 fps, 1% low 20.0 fps\n'
+        ))
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(pc.main([str(path), '--fail']), 1)
+        text = out.getvalue()
+        self.assertIn('virtual display 2880x1620', text)
+        self.assertIn('present modes mailbox -> fifo', text)
+        self.assertIn('56.7 fps mean, 20.0 fps 1% low', text)
+        self.assertIn('DKB_TRACE=perf', text)
+
     def test_host_call_refusals_per_frame(self):
         text = log(STEADY, STEADY) + ('[host] kernel: frame 60: asynchronous preemption: 1 interrupted, 1 cores given '
                                       'up there; refused: 60 in a host call, 0 outside game code, 0 preemption disabled\n'
