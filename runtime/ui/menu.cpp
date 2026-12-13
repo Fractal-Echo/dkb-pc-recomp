@@ -53,6 +53,7 @@ void vk_queue_lock(void);
 void vk_queue_unlock(void);
 int vk_antilag_available(void);   // vk_antilag.c: the device can run AMD Anti-Lag 2; its row is shown only then
 int vk_reflex_available(void);    // vk_reflex.c: the device can run NVIDIA Reflex; its row is shown only then
+int vk_reflex2_available(void);   // vk_reflex2.c: nvngx_latewarp.dll is present on an NVIDIA GPU; shown only then
 int vk_splash_up(void);           // vk_splash.c: the start-up screen is up
 void gfx_fit_rect(int cw, int ch, int dw, int dh, int out[4]);
 int res_sizes(unsigned out[2], unsigned scene[2]);
@@ -1013,7 +1014,14 @@ static void tab_display(float scale) {
         if (vk_antilag_available()) opt_toggle("DKB_ANTILAG", UI_MENU_ANTILAG, UI_MENU_ANTILAG_DESC);   // vk_antilag.c
         if (vk_reflex_available()) {   // vk_reflex.c
             static const UiTextId reflex[] = {UI_MENU_OFF, UI_MENU_REFLEX_ON, UI_MENU_REFLEX_BOOST};
-            opt_choice("DKB_REFLEX", UI_MENU_REFLEX, reflex, 3, UI_MENU_REFLEX_DESC);
+            if (opt_choice("DKB_REFLEX", UI_MENU_REFLEX, reflex, 3, UI_MENU_REFLEX_DESC) &&
+                strcmp(cfg_value("DKB_REFLEX"), "0"))
+                cfg_set("DKB_REFLEX2", "0");
+        }
+        if (vk_reflex2_available()) {   // vk_reflex2.c
+            if (opt_toggle("DKB_REFLEX2", UI_MENU_REFLEX2, UI_MENU_REFLEX2_DESC) &&
+                strcmp(cfg_value("DKB_REFLEX2"), "0"))
+                cfg_set("DKB_REFLEX", "0");
         }
         rows_frame_gen();
     }

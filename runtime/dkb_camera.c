@@ -24,6 +24,7 @@ static struct {
     uint64_t yaw_sp, pitch_sp;
     float yaw, pitch, pitch_before;
     int enabled, yaw_used, pitch_used, pitch_ready;
+    int invert_x, invert_y;
 } mouse;
 
 enum { YAW_BEGIN, YAW_END, PITCH_BEGIN, PITCH_END };
@@ -63,6 +64,8 @@ static void camera_update(Cpu *c, unsigned site, uint64_t obj) {
         if (!pitch_limit(mouse.vertical, 0, &unused)) return;
         float delta[2];
         mouse.enabled = input_mouse_direct(delta);
+        mouse.invert_x = BYTE(options, 8) != 0;
+        mouse.invert_y = BYTE(options, 9) != 0;
         mouse.yaw_sp = c->sp;
         // Use the game's invert settings, shared with its stick camera.
         // Positive right-stick X becomes a negative orbit angle in the native follow camera.
@@ -115,6 +118,13 @@ static void pitch_activity(Cpu *c) {
     if (c == mouse.owner && c->x[19] == mouse.vertical && mouse.enabled && mouse.pitch != 0 && !mouse.pitch_used &&
         input_mouse_direct_recent())
         c->v[0] = 0x3f800000u; // s0 = 1.0, an activity signal rather than an angular step
+    plat_mutex_unlock(&mouse_lock);
+}
+
+void dkb_camera_invert(int out[2]) {
+    plat_mutex_lock(&mouse_lock);
+    out[0] = mouse.invert_x;
+    out[1] = mouse.invert_y;
     plat_mutex_unlock(&mouse_lock);
 }
 

@@ -103,6 +103,12 @@ int input_cursor_released(void);   // Esc or a non-client activation released th
 int input_mouse_direct(float degrees[2]);
 // Whether the direct camera sampled in the last two presented frames; expires activity when it stops updating.
 int input_mouse_direct_recent(void);
+// Non-consuming cumulative direct-mouse angles in degrees for Reflex 2 Frame Warp (vk_reflex2.c).
+// Snapshot reads consumed angles at simulation end; cumulative adds unconsumed pending raw mouse counts.
+int input_mouse_consumed_snapshot(double deg[2]);
+int input_mouse_cumulative(double deg[2]);
+// Current camera invert flags (invert_x, invert_y) captured by dkb_camera.c.
+void dkb_camera_invert(int out[2]);
 
 // Rumble: SDL_RumbleGamepad on the open gamepad, low (heavy, left) and high (light, right) motor 0..65535 for ms
 // milliseconds. 1 if a gamepad with rumble took it. Callable from any thread.

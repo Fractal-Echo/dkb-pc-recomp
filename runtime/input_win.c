@@ -221,6 +221,11 @@ void ikb_mouse_take(int32_t *dx, int32_t *dy) {
     *dy = InterlockedExchange(&mouse_dy, 0);
 }
 
+void ikb_mouse_peek(int32_t *dx, int32_t *dy) {
+    *dx = InterlockedCompareExchange(&mouse_dx, 0, 0);
+    *dy = InterlockedCompareExchange(&mouse_dy, 0, 0);
+}
+
 void ikb_cursor_update(void) { cursor_update(gfx_window_handle()); }
 
 void ikb_menu_closed(void) { cur_rel_update(rel_menu_closed); }

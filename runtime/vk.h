@@ -1,6 +1,7 @@
 // Vulkan-internal header of the graphics layer. Host code only; the guest never sees it.
 #pragma once
 #include <vulkan/vulkan.h>
+#include <stddef.h>
 #include <stdint.h>
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wnullability-completeness"
@@ -732,6 +733,38 @@ int vk_sampler_params(const dpool_ref *pool, int id, samp_par *out);
 // fence is the value its submission signals. 1 = recorded (the caller forgets the bound state and puts a full barrier
 // after it); 0 = nothing recorded, the game's upscaler runs (after a failure for the rest of the run); -1 = NGX failed
 // after it may have recorded its own binds: the caller forgets the bound state and binds again before the game's one.
+typedef struct VkNgxParam VkNgxParam;
+typedef struct VkNgxHandle VkNgxHandle;
+typedef uint32_t VkNgxResult;
+#define VK_NGX_FAILED(r) (((r) & 0xFFF00000u) == 0xBAD00000u)
+typedef struct {   // NVSDK_NGX_Resource_VK holding an image view (the larger member of its union)
+    VkImageView view;
+    VkImage image;
+    VkImageSubresourceRange range;
+    VkFormat format;
+    uint32_t width, height;
+    uint32_t type;   // 0: image view
+    uint8_t read_write;
+} VkNgxResource;
+typedef struct {
+    VkNgxResult (*caps)(VkNgxParam **);
+    VkNgxResult (*alloc)(VkNgxParam **);
+    VkNgxResult (*create)(VkDevice, VkCommandBuffer, uint32_t, VkNgxParam *, VkNgxHandle **);
+    VkNgxResult (*eval)(VkCommandBuffer, const VkNgxHandle *, const VkNgxParam *, void *);
+    VkNgxResult (*release)(VkNgxHandle *);
+    VkNgxResult (*destroy)(VkNgxParam *);
+} VkNgxVk;
+int vk_ngx_vk_ensure(const wchar_t *extra_dir, const VkNgxVk **out, const char **why);
+void vk_ngx_lock(void);
+void vk_ngx_unlock(void);
+void vk_ngx_set_ptr(VkNgxParam *p, const char *n, void *v);
+void vk_ngx_set_i(VkNgxParam *p, const char *n, int v);
+void vk_ngx_set_u(VkNgxParam *p, const char *n, unsigned v);
+void vk_ngx_set_f(VkNgxParam *p, const char *n, float v);
+int vk_ngx_get_i(VkNgxParam *p, const char *n);
+int vk_ngx_instance_exts(const char **out, int max);
+int vk_ngx_device_exts(const char **out, int max);
+
 int vk_dlss_wanted(void);
 int vk_dlss_instance_exts(const char **out, int max);
 int vk_dlss_device_exts(const char **out, int max);
@@ -764,6 +797,37 @@ typedef struct {
 } VkTemporalIn;
 int vk_temporal_inputs(VkCommandBuffer cb, uint32_t w, uint32_t h, uint32_t ow, uint32_t oh, int fresh, VkTemporalIn *t);
 void vk_temporal_done(const VkTemporalIn *t, uint32_t w, uint32_t h, uint32_t ow);
+
+// NVIDIA Reflex 2 Frame Warp (vk_reflex2.c, DKB_REFLEX2 = 0|1), through NGX feature 15 (nvngx_latewarp.dll).
+// Reprojects the finished SDR picture before display using the latest unconsumed mouse look delta.
+// Mutually exclusive with Reflex 1; steps aside while frame generation is active.
+typedef struct {
+    int valid;
+    VkImage depth_image, mv_image, picture_image;
+    VkImageView depth, mv, picture;
+    VkFormat depth_format;
+    uint32_t depth_level, depth_layer;
+    uint32_t render_w, render_h, mv_w, mv_h, picture_w, picture_h;
+    float jitter[2];
+    float view[12], proj[16];
+    int look_ok;
+    double look_deg[2];
+    int invert[2];
+} VkReflex2Inputs;
+int vk_reflex2_dll_present(void);
+int vk_reflex2_available(void);
+int vk_reflex2_wanted(void);
+void vk_reflex2_note_temporal(const VkTemporalIn *t, uint32_t w, uint32_t h);
+void vk_reflex2_note_picture(VkImage image, VkImageView view, uint32_t w, uint32_t h);
+int vk_reflex2_take(VkReflex2Inputs *out);
+void vk_reflex2_set_frame(const VkReflex2Inputs *in);
+VkImage vk_reflex2_record(VkCommandBuffer cb, unsigned slot, VkImage src, VkFormat fmt, int w, int h, const int crop[4]);
+void vk_reflex2_device_created(void);
+void vk_reflex2_release(void);
+int vk_dlss_take_scene_for_reflex2(VkReflex2Inputs *out);
+#ifdef _WIN32
+int vk_reflex2_search_dir(wchar_t *out, size_t cap);
+#endif
 // The reactive mask for FSR 3.1 (vk_reactive.c, reactive_mask = on|view|ab, off by default, #580): where this
 // frame's picture does not match the last frame's at the place the camera-only vectors point to, something moved on
 // its own. vk_reactive_mode: 0 off, 1 on, 2 view (read once a frame; ab is 1 in the B blocks of DKB_AB, else 0).
@@ -884,7 +948,7 @@ static inline int vk_fsr_wanted(void) { return vk_fsr3_wanted() || vk_fsr4_wante
 static inline int vk_temporal_wanted(void) { return vk_dlss_wanted() || vk_fsr_wanted(); }
 // The scene's depth and camera are noted at its draws (vk_dlss_scene_draw) for a temporal upscaler or the ambient
 // occlusion (vk_gtao.c).
-static inline int vk_scene_wanted(void) { return vk_temporal_wanted() || vk_gtao_wanted(); }
+static inline int vk_scene_wanted(void) { return vk_temporal_wanted() || vk_gtao_wanted() || vk_reflex2_wanted(); }
 
 // ---- submission, synchronisation, completion (vk_sync.c, vk_backend.c)
 // Fence values are ctx->timeline values: each submission signals the next one, in submit order. A value counts as done

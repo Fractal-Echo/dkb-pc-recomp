@@ -310,6 +310,9 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_REFLEX_DESC] = "NVIDIA GPUs: each frame starts as late as it can, for less input delay. Not used with frame "
                             "generation. Shown only where the driver supports it.",
     [UI_MENU_REFLEX_ON] = "On", [UI_MENU_REFLEX_BOOST] = "On + Boost",
+    [UI_MENU_REFLEX2] = "NVIDIA Reflex 2 (Frame Warp)",
+    [UI_MENU_REFLEX2_DESC] = "NVIDIA GPUs (nvngx_latewarp.dll): warps each frame right before display with the newest "
+                             "mouse turn. Mutually exclusive with Reflex 1; not used with frame generation.",
     [UI_MENU_CLOTH_REALTIME] = "Cloth on the clock",
     [UI_MENU_CLOTH_REALTIME_DESC] = "Steps cloth and hair by real time as well.",
     [UI_MENU_HIGHFPS_FIX] = "High frame rate fixes",
@@ -888,6 +891,9 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_REFLEX_DESC] = "Видеокарты NVIDIA: каждый кадр начинается как можно позже, задержка ввода меньше. Не работает "
                             "с генерацией кадров. Показывается только там, где это поддерживает драйвер.",
     [UI_MENU_REFLEX_ON] = "Вкл.", [UI_MENU_REFLEX_BOOST] = "Вкл. + Boost",
+    [UI_MENU_REFLEX2] = "NVIDIA Reflex 2 (Frame Warp)",
+    [UI_MENU_REFLEX2_DESC] = "Видеокарты NVIDIA (nvngx_latewarp.dll): перепроецирует кадр перед выводом с учётом "
+                             "нового поворота мыши. Несовместимо с Reflex 1 и генерацией кадров.",
     [UI_MENU_CLOTH_REALTIME] = "Ткань по часам",
     [UI_MENU_CLOTH_REALTIME_DESC] = "Ткань и волосы тоже идут по реальному времени.",
     [UI_MENU_HIGHFPS_FIX] = "Исправления для высокого FPS",
@@ -1485,6 +1491,9 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_REFLEX] = "NVIDIA Reflex",
     [UI_MENU_REFLEX_DESC] = "NVIDIA 显卡：每帧尽可能晚开始，以降低输入延迟。不与帧生成同时使用。仅在驱动支持时显示。",
     [UI_MENU_REFLEX_ON] = "开", [UI_MENU_REFLEX_BOOST] = "开 + Boost",
+    [UI_MENU_REFLEX2] = "NVIDIA Reflex 2 (Frame Warp)",
+    [UI_MENU_REFLEX2_DESC] = "NVIDIA 显卡 (nvngx_latewarp.dll)：在显示前根据最新鼠标转向重投影画面。与 Reflex 1 互斥，"
+                             "不与帧生成同时使用。",
     [UI_MENU_CLOTH_REALTIME] = "布料跟随真实时间",
     [UI_MENU_CLOTH_REALTIME_DESC] = "布料和头发也按真实时间推进。",
     [UI_MENU_HIGHFPS_FIX] = "高帧率修正",
@@ -2203,6 +2212,9 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
     [UI_MENU_REFLEX_DESC] = "GPUs NVIDIA: cada quadro começa o mais tarde possível, para menos atraso nos comandos. Não é usado "
                             "com geração de quadros. Aparece só onde o driver oferece suporte.",
     [UI_MENU_REFLEX_ON] = "Ligado", [UI_MENU_REFLEX_BOOST] = "Ligado + Boost",
+    [UI_MENU_REFLEX2] = "NVIDIA Reflex 2 (Frame Warp)",
+    [UI_MENU_REFLEX2_DESC] = "GPUs NVIDIA (nvngx_latewarp.dll): reprojeta cada quadro antes da exibição com o giro mais "
+                             "recente do mouse. Mutuamente exclusivo com Reflex 1; não é usado com geração de quadros.",
     [UI_MENU_CLOTH_REALTIME] = "Tecidos pelo relógio",
     [UI_MENU_CLOTH_REALTIME_DESC] = "Avança tecidos e cabelos também pelo tempo real.",
     [UI_MENU_HIGHFPS_FIX] = "Correções de taxa de quadros alta",
