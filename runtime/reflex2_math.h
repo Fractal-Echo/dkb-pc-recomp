@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Pure math and NGX Feature 15 (nvngx_latewarp.dll v310.7.0) ABI constants for NVIDIA Reflex 2 Frame Warp.
 // Kept free of Vulkan and host state so offline unit tests can exercise camera math and parameter names directly.
 #pragma once

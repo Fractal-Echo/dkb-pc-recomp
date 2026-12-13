@@ -12,6 +12,7 @@
 #include "fg_hudless_spv.h"
 #include "host.h"
 #include "input.h"
+#include "nvn_api.h"
 #include "platform/platform.h"
 #include "reflex2_math.h"
 #include "vk.h"
@@ -45,8 +46,14 @@ static PlatMutex nl = PLAT_MUTEX_INIT;
 static VkReflex2Inputs noted;       // replay/submit thread -> present_image
 static VkReflex2Inputs cur_frame;   // present thread only, set around vk_present_blit
 
+// Cross-thread state accessed via __atomic_* (present, replay, and UI/game threads).
+static int r2_dead;             // 1 after a session-disabling failure
+static int r2_dll_cached;       // 0 unknown, 1 found, -1 missing (probed once per run)
+static int r2_dev_ready;        // 1 once create_device ran
+static int r2_ngx_exts;         // 1 when the device was created with NGX extensions
+static int r2_no_exts_logged;   // 1 once the restart notice was logged
+
 static struct {
-    int dead;
     int fg_logged;
     int fmt_logged;
     int ready;
@@ -126,24 +133,49 @@ static int find_latewarp_win(wchar_t *dir_out, size_t dir_cap) {
     }
     return 0;
 }
-int vk_reflex2_search_dir(wchar_t *out, size_t cap) { return find_latewarp_win(out, cap); }
 #endif
 
 int vk_reflex2_dll_present(void) {
+    int s = __atomic_load_n(&r2_dll_cached, __ATOMIC_RELAXED);
+    if (s) return s > 0;
 #ifdef _WIN32
-    return find_latewarp_win(NULL, 0);
+    int ok = find_latewarp_win(NULL, 0);
 #else
     char model[PLAT_PATH_MAX + 64];
-    return ngx_model_path("latewarp", model, sizeof model);
+    int ok = ngx_model_path("latewarp", model, sizeof model);
 #endif
+    __atomic_store_n(&r2_dll_cached, ok ? 1 : -1, __ATOMIC_RELAXED);
+    return ok;
 }
 
 int vk_reflex2_available(void) {
     VkCtx *c = vk_ctx();
-    return c && c->device && c->props.vendorID == 0x10de && !R2.dead && vk_reflex2_dll_present();
+    return c && c->device && c->props.vendorID == 0x10de &&
+           !__atomic_load_n(&r2_dead, __ATOMIC_RELAXED) && vk_reflex2_dll_present();
 }
 
-int vk_reflex2_wanted(void) { return !R2.dead && cfg_bool("DKB_REFLEX2"); }
+// Read once a frame: vk_reflex2_wanted runs at every draw via vk_scene_wanted, on the replay thread and helpers.
+static int setting_on(void) {
+    static uint64_t seen = ~0ull;
+    static int on;
+    uint64_t f = __atomic_load_n(&gfx_counters.frames, __ATOMIC_RELAXED);
+    if (f != __atomic_load_n(&seen, __ATOMIC_RELAXED)) {
+        __atomic_store_n(&on, cfg_bool("DKB_REFLEX2"), __ATOMIC_RELAXED);
+        __atomic_store_n(&seen, f, __ATOMIC_RELAXED);
+    }
+    return __atomic_load_n(&on, __ATOMIC_RELAXED);
+}
+
+int vk_reflex2_wanted(void) {
+    if (__atomic_load_n(&r2_dead, __ATOMIC_RELAXED) || !setting_on()) return 0;
+    if (__atomic_load_n(&r2_dev_ready, __ATOMIC_ACQUIRE) &&
+        !__atomic_load_n(&r2_ngx_exts, __ATOMIC_RELAXED)) {
+        if (!__atomic_exchange_n(&r2_no_exts_logged, 1, __ATOMIC_RELAXED))
+            rt_log("reflex2: NGX Vulkan extensions were not enabled at start; restart the game to turn Frame Warp on");
+        return 0;
+    }
+    return 1;
+}
 
 void vk_reflex2_note_temporal(const VkTemporalIn *t, uint32_t w, uint32_t h) {
     plat_mutex_lock(&nl);
@@ -195,8 +227,17 @@ void vk_reflex2_set_frame(const VkReflex2Inputs *in) {
 }
 
 static void fail_off(const char *why) {
-    if (!R2.dead) rt_log("reflex2: %s; Frame Warp disabled for this session", why);
-    R2.dead = 1;
+    if (!__atomic_exchange_n(&r2_dead, 1, __ATOMIC_RELAXED))
+        rt_log("reflex2: %s; Frame Warp disabled for this session", why);
+}
+
+static void mem_barrier(VkCommandBuffer cb, VkPipelineStageFlags2 ss, VkAccessFlags2 sa,
+                        VkPipelineStageFlags2 ds, VkAccessFlags2 da) {
+    VkMemoryBarrier2 m = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+                          .srcStageMask = ss, .srcAccessMask = sa,
+                          .dstStageMask = ds, .dstAccessMask = da};
+    VkDependencyInfo d = {.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .memoryBarrierCount = 1, .pMemoryBarriers = &m};
+    vkCmdPipelineBarrier2(cb, &d);
 }
 
 static void img_barrier(VkCommandBuffer cb, VkImage img, VkImageAspectFlags aspect, VkImageLayout from,
@@ -215,15 +256,20 @@ static void img_barrier(VkCommandBuffer cb, VkImage img, VkImageAspectFlags aspe
     vkCmdPipelineBarrier2(cb, &d);
 }
 
-static void free_img(VkCtx *c, R2Img *im) {
-    if (im->view) vkDestroyImageView(c->device, im->view, NULL);
-    if (im->img) vmaDestroyImage(c->vma, im->img, im->alloc);
+static void free_img(VkCtx *c, R2Img *im, int now) {
+    if (now) {
+        if (im->view) vkDestroyImageView(c->device, im->view, NULL);
+        if (im->img) vmaDestroyImage(c->vma, im->img, im->alloc);
+    } else {
+        if (im->view) vk_defer_view(im->view);
+        if (im->img) vk_defer_image(im->img, im->alloc);
+    }
     memset(im, 0, sizeof *im);
 }
 
 static int ensure_img(VkCtx *c, R2Img *im, uint32_t w, uint32_t h, VkFormat fmt, VkImageUsageFlags usage) {
     if (im->img && im->w == w && im->h == h) return 1;
-    free_img(c, im);
+    free_img(c, im, 0);
     VkImageCreateInfo ii = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
                             .imageType = VK_IMAGE_TYPE_2D,
                             .format = fmt,
@@ -245,7 +291,7 @@ static int ensure_img(VkCtx *c, R2Img *im, uint32_t w, uint32_t h, VkFormat fmt,
                                 .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
     if (vkCreateImageView(c->device, &vi, NULL, &im->view) != VK_SUCCESS) {
         im->view = VK_NULL_HANDLE;
-        free_img(c, im);
+        free_img(c, im, 1);
         return 0;
     }
     im->w = w;
@@ -336,7 +382,7 @@ static int ensure_samplers(VkCtx *c) {
 
 static int ensure_ngx_ready(void) {
     if (R2.ready) return 1;
-    if (R2.dead) return 0;
+    if (__atomic_load_n(&r2_dead, __ATOMIC_RELAXED)) return 0;
     VkCtx *c = vk_ctx();
     if (!c || !c->device) return 0;
     if (c->props.vendorID != 0x10de) {
@@ -404,10 +450,10 @@ static void release_feature_idle(VkCtx *c) {
         vk_ngx_unlock();
         R2.handle = NULL;
     }
-    free_img(c, &R2.out);
-    free_img(c, &R2.hudless);
-    free_img(c, &R2.zero_mv);
-    free_img(c, &R2.r32_depth);
+    free_img(c, &R2.out, 1);
+    free_img(c, &R2.hudless, 1);
+    free_img(c, &R2.zero_mv, 1);
+    free_img(c, &R2.r32_depth, 1);
     R2.cw = R2.ch = 0;
 }
 
@@ -436,8 +482,7 @@ VkImage vk_reflex2_record(VkCommandBuffer cb, unsigned slot, VkImage src, VkForm
     if (!cur_frame.valid || !cur_frame.depth || !cur_frame.depth_image || !cur_frame.render_w || !cur_frame.render_h)
         return VK_NULL_HANDLE;
     if (!crop || crop[2] <= 0 || crop[3] <= 0) return VK_NULL_HANDLE;
-    if (fmt != VK_FORMAT_R8G8B8A8_UNORM && fmt != VK_FORMAT_B8G8R8A8_UNORM &&
-        fmt != VK_FORMAT_R8G8B8A8_SRGB && fmt != VK_FORMAT_B8G8R8A8_SRGB) {
+    if (fmt != VK_FORMAT_R8G8B8A8_UNORM && fmt != VK_FORMAT_B8G8R8A8_UNORM) {
         if (!R2.fmt_logged) {
             R2.fmt_logged = 1;
             rt_log("reflex2: unsupported window format %d; showing unwarped frame", (int)fmt);
@@ -512,10 +557,11 @@ VkImage vk_reflex2_record(VkCommandBuffer cb, unsigned slot, VkImage src, VkForm
         return VK_NULL_HANDLE;
     }
 
+    // The shared depth, motion-vector and pre-HUD images are held safe across frames because vk_backend.c submit_sync
+    // calls vk_present_drain() before submitting the next guest frame (while present_main keeps busy raised until this
+    // command buffer is submitted behind earlier work on gfx_queue). Make all earlier replay writes visible here.
     const VkPipelineStageFlags2 ALL = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, CS = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-    img_barrier(cb, src, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
-                ALL, VK_ACCESS_2_MEMORY_WRITE_BIT,
-                use_hudless ? CS : ALL, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_SHADER_READ_BIT);
+    mem_barrier(cb, ALL, VK_ACCESS_2_MEMORY_WRITE_BIT, ALL, VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT);
 
     if (use_hudless) {
         img_barrier(cb, R2.hudless.img, VK_IMAGE_ASPECT_COLOR_BIT,
@@ -683,19 +729,23 @@ VkImage vk_reflex2_record(VkCommandBuffer cb, unsigned slot, VkImage src, VkForm
         rt_log("reflex2: Frame Warp active (%ux%u, depth %ux%u%s)", cw, ch, rw, rh, use_hudless ? ", hudless" : "");
     }
 
-    img_barrier(cb, src, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
-                ALL, 0, ALL, 0);
-    img_barrier(cb, R2.out.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
-                ALL, VK_ACCESS_2_MEMORY_WRITE_BIT, ALL, VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT);
+    // Publish R2.out.img writes for vk_color_record / vk_fsr_record / blit and ensure the next replay submission's
+    // writes to the shared temporal depth, motion and picture images wait for ngx->eval's reads on gfx_queue.
+    mem_barrier(cb, ALL, VK_ACCESS_2_MEMORY_WRITE_BIT | VK_ACCESS_2_MEMORY_READ_BIT,
+                ALL, VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT);
     return R2.out.img;
 }
 
-void vk_reflex2_device_created(void) {
+void vk_reflex2_device_created(int ngx_exts) {
     plat_mutex_lock(&nl);
     memset(&noted, 0, sizeof noted);
     plat_mutex_unlock(&nl);
     memset(&cur_frame, 0, sizeof cur_frame);
     memset(&R2, 0, sizeof R2);
+    __atomic_store_n(&r2_dead, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&r2_no_exts_logged, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&r2_ngx_exts, ngx_exts != 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&r2_dev_ready, 1, __ATOMIC_RELEASE);
 }
 
 void vk_reflex2_release(void) {
@@ -719,6 +769,11 @@ void vk_reflex2_release(void) {
     plat_mutex_unlock(&nl);
     memset(&cur_frame, 0, sizeof cur_frame);
     memset(&R2, 0, sizeof R2);
+    __atomic_store_n(&r2_dev_ready, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&r2_ngx_exts, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&r2_dead, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&r2_no_exts_logged, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&r2_dll_cached, 0, __ATOMIC_RELAXED);
 }
 
 #else
@@ -736,7 +791,7 @@ VkImage vk_reflex2_record(VkCommandBuffer cb, unsigned slot, VkImage src, VkForm
     (void)cb, (void)slot, (void)src, (void)fmt, (void)w, (void)h, (void)crop;
     return VK_NULL_HANDLE;
 }
-void vk_reflex2_device_created(void) {}
+void vk_reflex2_device_created(int ngx_exts) { (void)ngx_exts; }
 void vk_reflex2_release(void) {}
 
 #endif

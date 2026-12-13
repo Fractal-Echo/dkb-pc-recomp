@@ -726,13 +726,8 @@ uint32_t vk_texture_epoch(void);                    // the write-watch snapshot 
 VkSampler vk_sampler_by_id(const dpool_ref *pool, int id);
 VkSampler vk_sampler_for(const samp_par *s);        // cached by content
 int vk_sampler_params(const dpool_ref *pool, int id, samp_par *out);
-// DLSS in place of the game's upscaler (vk_dlss.c, upscaler = dlss, experimental, NVIDIA on Windows and Linux). vk_dlss_wanted:
-// the setting asks for it and nothing has failed yet. vk_dlss_instance_exts / vk_dlss_device_exts: the extensions NVIDIA
-// NGX asks for (at most max into out; the instance call loads the NGX core first). vk_dlss_record: DLSS of in (sampled,
-// GENERAL) into out (storage, GENERAL), recorded into cb, the replay's command buffer, behind the caller's full barrier;
-// fence is the value its submission signals. 1 = recorded (the caller forgets the bound state and puts a full barrier
-// after it); 0 = nothing recorded, the game's upscaler runs (after a failure for the rest of the run); -1 = NGX failed
-// after it may have recorded its own binds: the caller forgets the bound state and binds again before the game's one.
+
+// Shared Vulkan NGX loader and parameter helpers (vk_dlss.c), used by DLSS Super Resolution and Reflex 2 Frame Warp.
 typedef struct VkNgxParam VkNgxParam;
 typedef struct VkNgxHandle VkNgxHandle;
 typedef uint32_t VkNgxResult;
@@ -765,6 +760,13 @@ int vk_ngx_get_i(VkNgxParam *p, const char *n);
 int vk_ngx_instance_exts(const char **out, int max);
 int vk_ngx_device_exts(const char **out, int max);
 
+// DLSS in place of the game's upscaler (vk_dlss.c, upscaler = dlss, experimental, NVIDIA on Windows and Linux). vk_dlss_wanted:
+// the setting asks for it and nothing has failed yet. vk_dlss_instance_exts / vk_dlss_device_exts: the extensions NVIDIA
+// NGX asks for (at most max into out; the instance call loads the NGX core first). vk_dlss_record: DLSS of in (sampled,
+// GENERAL) into out (storage, GENERAL), recorded into cb, the replay's command buffer, behind the caller's full barrier;
+// fence is the value its submission signals. 1 = recorded (the caller forgets the bound state and puts a full barrier
+// after it); 0 = nothing recorded, the game's upscaler runs (after a failure for the rest of the run); -1 = NGX failed
+// after it may have recorded its own binds: the caller forgets the bound state and binds again before the game's one.
 int vk_dlss_wanted(void);
 int vk_dlss_instance_exts(const char **out, int max);
 int vk_dlss_device_exts(const char **out, int max);
@@ -822,12 +824,9 @@ void vk_reflex2_note_picture(VkImage image, VkImageView view, uint32_t w, uint32
 int vk_reflex2_take(VkReflex2Inputs *out);
 void vk_reflex2_set_frame(const VkReflex2Inputs *in);
 VkImage vk_reflex2_record(VkCommandBuffer cb, unsigned slot, VkImage src, VkFormat fmt, int w, int h, const int crop[4]);
-void vk_reflex2_device_created(void);
+void vk_reflex2_device_created(int ngx_exts);
 void vk_reflex2_release(void);
 int vk_dlss_take_scene_for_reflex2(VkReflex2Inputs *out);
-#ifdef _WIN32
-int vk_reflex2_search_dir(wchar_t *out, size_t cap);
-#endif
 // The reactive mask for FSR 3.1 (vk_reactive.c, reactive_mask = on|view|ab, off by default, #580): where this
 // frame's picture does not match the last frame's at the place the camera-only vectors point to, something moved on
 // its own. vk_reactive_mode: 0 off, 1 on, 2 view (read once a frame; ab is 1 in the B blocks of DKB_AB, else 0).

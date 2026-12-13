@@ -27,11 +27,13 @@
 # late as it can, for less delay from input to the screen; 1 is on, 2 is on + boost. The row appears in Display > Frame
 # rate only where the device has it. Not used with frame generation. Changes while the game runs take effect at once.
 # reflex = 0
-# NVIDIA Reflex 2 Frame Warp (experimental, off by default): on an NVIDIA GPU with nvngx_latewarp.dll next to dkb.exe
-# or in dlss\ (or named by reflex2_path), reprojects each frame right before display with the newest mouse turn.
-# Mutually exclusive with reflex; not used with frame generation. Changes while the game runs take effect at once.
+# NVIDIA Reflex 2 Frame Warp (experimental, off by default): on an NVIDIA GPU with nvngx_latewarp.dll next to dkb.exe,
+# in dlss\, or at reflex2_path, reprojects each frame right before display with the newest mouse turn. Turning it on
+# requires a restart unless the run started with reflex2 = 1 or upscaler = dlss (when paired with upscaler = dlss,
+# put nvngx_latewarp.dll beside dkb.exe). Without a temporal upscaler (dlss, fsr3, fsr4, xess) there is no pre-HUD
+# picture, so the HUD is warped with the scene. Mutually exclusive with reflex; steps aside with frame generation.
 # reflex2 = 0
-# Optional path to nvngx_latewarp.dll or its folder (empty checks beside dkb.exe and in dlss\). Read at start.
+# Optional path to nvngx_latewarp.dll or its folder (used when Reflex 2 initialises NGX itself). Read at start.
 # reflex2_path =
 
 [performance]

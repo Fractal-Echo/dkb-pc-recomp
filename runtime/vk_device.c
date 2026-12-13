@@ -237,7 +237,12 @@ static int create_instance(void) {
         g_vk.has_swapchain_colorspace = 1;
         ext[n_ext++] = VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME;
     }
-    if (vk_dlss_wanted() || vk_reflex2_dll_present() || cfg_bool("DKB_REFLEX2")) {   // what NVIDIA NGX asks for (vk_dlss.c), where the loader offers it
+    if (vk_dlss_wanted()) {   // upscaler = dlss: what NVIDIA NGX asks for (vk_dlss.c), where the loader offers it
+        const char *dx[16];
+        int nd = vk_dlss_instance_exts(dx, 16);
+        for (int i = 0; i < nd && n_ext < 26; i++)
+            if (!listed(ext, n_ext, dx[i]) && instance_ext_present(dx[i])) ext[n_ext++] = dx[i];
+    } else if (vk_reflex2_wanted()) {   // reflex2 = 1 without DLSS: the same NGX extensions
         const char *dx[16];
         int nd = vk_ngx_instance_exts(dx, 16);
         for (int i = 0; i < nd && n_ext < 26; i++)
@@ -670,7 +675,6 @@ static int create_device(void) {
     g_vk.has_low_latency2 = has_reflex_ext && c->present_id.presentId;
     vk_reflex_device_created();   // the state of an earlier device is dropped
 #endif
-    vk_reflex2_device_created();
     vk_caps_driver(g_vk.phys);
     vk_caps_features(&c->f2.features);
     if (has_dbuf) {
@@ -687,16 +691,29 @@ static int create_device(void) {
     // upscaler = dlss on an NVIDIA GPU: the device extensions NVIDIA NGX asks for (vk_dlss.c), where the device has
     // them, after the two above that n_ext -= 2 may take back. VK_EXT_buffer_device_address stays out when the core
     // bufferDeviceAddress feature is on: both together are invalid (VUID-VkDeviceCreateInfo-pNext-04748).
-    if ((vk_dlss_wanted() || vk_reflex2_dll_present() || cfg_bool("DKB_REFLEX2")) && g_vk.props.vendorID == 0x10de) {
+    int ngx_exts = 0;
+    if (vk_dlss_wanted() && g_vk.props.vendorID == 0x10de) {
         const char *dx[16];
-        int nd = vk_ngx_device_exts(dx, 16);
+        int nd = vk_dlss_device_exts(dx, 16);
+        ngx_exts = 1;
         for (int i = 0; i < nd && n_ext < 48; i++) {
             if (!has_ext(ep, ne, dx[i])) rt_log("dlss: the device lacks %s, which NGX asks for (an older driver?)", dx[i]);
             else if (!listed(ext, n_ext, dx[i]) &&
                      !(c->f12.bufferDeviceAddress && !strcmp(dx[i], VK_EXT_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME)))
                 ext[n_ext++] = dx[i];
         }
+    } else if (vk_reflex2_wanted() && g_vk.props.vendorID == 0x10de) {
+        const char *dx[16];
+        int nd = vk_ngx_device_exts(dx, 16);
+        ngx_exts = 1;
+        for (int i = 0; i < nd && n_ext < 48; i++) {
+            if (!has_ext(ep, ne, dx[i])) rt_log("reflex2: the device lacks %s, which NGX asks for (an older driver?)", dx[i]);
+            else if (!listed(ext, n_ext, dx[i]) &&
+                     !(c->f12.bufferDeviceAddress && !strcmp(dx[i], VK_EXT_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME)))
+                ext[n_ext++] = dx[i];
+        }
     }
+    vk_reflex2_device_created(ngx_exts);
     // An NVIDIA GPU on Windows: external memory and semaphores from Win32 handles, which DLSS Frame Generation through
     // D3D12 shares its images and fence with (vk_dlssg.cpp). Asked for always: frame_gen_by can be changed while the
     // game runs, and the device is made once.

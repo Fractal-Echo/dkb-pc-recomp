@@ -309,7 +309,7 @@ static int exe_dir_wide(wchar_t *out, size_t cap) {
 
 // Before the instance: finds the NGX core and asks it for its extensions (under ngx_mu).
 static const char *core_load_why;
-static int load_core_locked(const char **why_out) {
+static int load_core_locked(const char **why_out, int for_dlss) {
     static int tried;
     if (tried) {
         if (!dll && why_out) *why_out = core_load_why;
@@ -331,9 +331,10 @@ static int load_core_locked(const char **why_out) {
           GET(ngx_release, "NVSDK_NGX_VULKAN_ReleaseFeature"))) {
         dll = NULL;   // the core stays loaded (vk_dlssg.cpp uses it on Windows)
 #ifdef _WIN32
-        core_load_why = "_nvngx.dll lacks an export NGX needs";
+        core_load_why = for_dlss ? "_nvngx.dll lacks an export DLSS needs" : "_nvngx.dll lacks an export NGX needs";
 #else
-        core_load_why = "libnvidia-ngx.so.1 lacks an export NGX needs";
+        core_load_why = for_dlss ? "libnvidia-ngx.so.1 lacks an export DLSS needs"
+                                 : "libnvidia-ngx.so.1 lacks an export NGX needs";
 #endif
         if (why_out) *why_out = core_load_why;
         return 0;
@@ -349,7 +350,7 @@ static int load_core_locked(const char **why_out) {
 static int load(void) {
     plat_mutex_lock(&ngx_mu);
     const char *why = NULL;
-    int ok = load_core_locked(&why);
+    int ok = load_core_locked(&why, 1);
     plat_mutex_unlock(&ngx_mu);
     if (!ok) return fail(why);
     if (!strcmp(cfg_value("DKB_SCENE_RES"), "full") && !dkb_native_aa())   // dkb_wide.c dkb_scene_ratio: no upscale
@@ -360,7 +361,7 @@ static int load(void) {
 
 int vk_ngx_instance_exts(const char **out, int max) {
     plat_mutex_lock(&ngx_mu);
-    int ok = load_core_locked(NULL);
+    int ok = load_core_locked(NULL, 0);
     int n = 0;
     if (ok)
         for (unsigned i = 0; i < n_inst_ext && n < max; i++) out[n++] = inst_ext[i];
@@ -416,13 +417,17 @@ int vk_ngx_vk_ensure(const wchar_t *extra_dir, const VkNgxVk **out, const char *
         return 0;
     }
     const char *core_why = NULL;
-    if (!load_core_locked(&core_why)) {
+    if (!load_core_locked(&core_why, 0)) {
         snprintf(ngx_vk_why, sizeof ngx_vk_why, "%s", core_why ? core_why : "the NGX core was not loaded");
         ngx_vk_state = -1;
         if (why) *why = ngx_vk_why;
         plat_mutex_unlock(&ngx_mu);
         return 0;
     }
+    // 231313132: the application id of NVIDIA's DLSS samples, for applications without their own. The data path is
+    // where NGX looks for the model first (on Linux the executable's folder is where it looks) and writes its logs.
+    // DKB_DLSS_LOG (1 on, 2 verbose): NGX's own log lines into dkb.log as "ngx: ...", where a failure such as
+    // 0xbad00005 (an invalid parameter) names the parameter.
     int log_level = rt_knob("DLSS_LOG", "0");
     NgxResult r;
 #ifdef _WIN32
@@ -438,30 +443,33 @@ int vk_ngx_vk_ensure(const wchar_t *extra_dir, const VkNgxVk **out, const char *
         return 0;
     }
     *cut = 0;
-    unsigned np = 0;
-    path_ptrs[np++] = path_buf[0];
-    if (snwprintf(path_buf[np], MAX_PATH, L"%ls\\dlss", path_buf[0]) > 0 &&
-        GetFileAttributesW(path_buf[np]) != INVALID_FILE_ATTRIBUTES) {
-        path_ptrs[np] = path_buf[np];
-        np++;
-    }
     if (!extra_dir) {
-        static wchar_t r2_dir[MAX_PATH];
-        if (vk_reflex2_search_dir(r2_dir, MAX_PATH)) extra_dir = r2_dir;
-    }
-    if (extra_dir && extra_dir[0] && np < 3 && wcslen(extra_dir) < MAX_PATH) {
-        int dup = 0;
-        for (unsigned i = 0; i < np; i++)
-            if (!_wcsicmp(path_ptrs[i], extra_dir)) dup = 1;
-        if (!dup) {
-            wcscpy(path_buf[np], extra_dir);
+        // DLSS init: keep upstream behaviour with no extra DLL search folder list so NGX resolves nvngx_dlss.dll next to dkb.exe.
+        NgxCommonInfo info = {NULL, 0, NULL, ngx_log, log_level, 0};
+        r = ngx_init(231313132ull, path_buf[0], c->instance, c->phys, c->device, vkGetInstanceProcAddr,
+                     vkGetDeviceProcAddr, NGX_VERSION_API, log_level > 0 ? &info : NULL);
+    } else {
+        unsigned np = 0;
+        path_ptrs[np++] = path_buf[0];
+        if (snwprintf(path_buf[np], MAX_PATH, L"%ls\\dlss", path_buf[0]) > 0 &&
+            GetFileAttributesW(path_buf[np]) != INVALID_FILE_ATTRIBUTES) {
             path_ptrs[np] = path_buf[np];
             np++;
         }
+        if (extra_dir[0] && np < 3 && wcslen(extra_dir) < MAX_PATH) {
+            int dup = 0;
+            for (unsigned i = 0; i < np; i++)
+                if (!_wcsicmp(path_ptrs[i], extra_dir)) dup = 1;
+            if (!dup) {
+                wcscpy(path_buf[np], extra_dir);
+                path_ptrs[np] = path_buf[np];
+                np++;
+            }
+        }
+        NgxCommonInfo info = {path_ptrs, np, NULL, log_level > 0 ? ngx_log : NULL, log_level, 0};
+        r = ngx_init(231313132ull, path_buf[0], c->instance, c->phys, c->device, vkGetInstanceProcAddr,
+                     vkGetDeviceProcAddr, NGX_VERSION_API, &info);
     }
-    NgxCommonInfo info = {path_ptrs, np, NULL, log_level > 0 ? ngx_log : NULL, log_level, 0};
-    r = ngx_init(231313132ull, path_buf[0], c->instance, c->phys, c->device, vkGetInstanceProcAddr,
-                 vkGetDeviceProcAddr, NGX_VERSION_API, &info);
 #else
     (void)extra_dir;
     wchar_t dir[PLAT_PATH_MAX];
@@ -837,7 +845,9 @@ int vk_dlss_scene_draw(const VkExec *ex) {
     // a shadow map, a probe, a half-size pass: not the size the upscaler (or, without one, the occlusion) last took
     uint32_t sw = J.w ? J.w : __atomic_load_n(&ao_w, __ATOMIC_RELAXED), sh = J.w ? J.h : __atomic_load_n(&ao_h, __ATOMIC_RELAXED);
     if (sw && (z->width != sw || z->height != sh)) return 1;
-    if (!sw && s->have && (uint64_t)z->width * z->height < (uint64_t)s->z.width * s->z.height) return 1;
+    if (!sw && !vk_temporal_wanted() && !vk_gtao_wanted() && vk_reflex2_wanted() && s->have &&
+        (uint64_t)z->width * z->height < (uint64_t)s->z.width * s->z.height)
+        return 1;
     if (b->size != CAM_BLOCK || !b->addr) return 0;   // a later draw in this pass may bind the camera block
     // The block as of the submit call (vk_usnap.c): the game rewrites its uniform blocks soon after submitting, and a
     // GPU-side update never shows in guest memory. Not snapshotted (or dropped by such an update): no scene noted, so
@@ -969,13 +979,10 @@ static int feature(VkCommandBuffer cb, uint64_t fence, uint32_t w, uint32_t h, u
         F.h = NULL;
         drop_inputs();
     }
+    if (!inputs_images(cb, ow, oh)) return fail("its zero motion-vector and depth images could not be made");
+    rec_drain();   // NGX records into cb on this thread: everything queued for the recorder first
     plat_mutex_lock(&ngx_mu);
     create_params(cw, ch, ow, oh, q, hdr);
-    if (!inputs_images(cb, ow, oh)) {
-        plat_mutex_unlock(&ngx_mu);
-        return fail("its zero motion-vector and depth images could not be made");
-    }
-    rec_drain();   // NGX records into cb on this thread: everything queued for the recorder first
     uint64_t ph = perf_ph_begin_cpu();   // DKB_TRACE=perf: a part of the replay (perf.c ph_frame)
     NgxResult r = ngx_create(vk_ctx()->device, cb, NGX_FEATURE_SUPER_SAMPLING, params, &F.h);
     plat_mutex_unlock(&ngx_mu);
@@ -1041,9 +1048,9 @@ int vk_dlss_warm(VkCommandBuffer cb, uint64_t fence) {
     int slot = 0;
     while (slot < GRAVE && grave[slot].h) slot++;
     if (slot == GRAVE) return 0;   // nowhere to release it from; the game's first upscale makes the first feature
+    rec_drain();   // NGX records into cb on this thread
     plat_mutex_lock(&ngx_mu);
     create_params(1280, 720, 1920, 1080, Q_MAX_QUALITY, pre_hdr);
-    rec_drain();   // NGX records into cb on this thread
     NgxHandle *h = NULL;
     NgxResult r = ngx_create(vk_ctx()->device, cb, NGX_FEATURE_SUPER_SAMPLING, params, &h);
     plat_mutex_unlock(&ngx_mu);
@@ -1206,6 +1213,7 @@ static int dlss_eval_impl(VkCommandBuffer cb, uint64_t fence, const VkTexImage *
     if (temporal)
         depth = (NgxResourceVk){t.depth, t.depth_image, {VK_IMAGE_ASPECT_DEPTH_BIT, t.depth_level, 1, t.depth_layer, 1},
                                 t.depth_format, w, h, 0, 0};
+    rec_drain();   // the game's images are in GENERAL (vk_texture.c); the caller's full barrier comes before this
     plat_mutex_lock(&ngx_mu);
     set_ptr(params, "Color", &color);
     set_ptr(params, "Output", &output);
@@ -1221,7 +1229,6 @@ static int dlss_eval_impl(VkCommandBuffer cb, uint64_t fence, const VkTexImage *
     set_u(params, "DLSS.Render.Subrect.Dimensions.Height", h);
     set_f(params, "DLSS.Pre.Exposure", 1.0f);
     set_f(params, "DLSS.Exposure.Scale", 1.0f);
-    rec_drain();   // the game's images are in GENERAL (vk_texture.c); the caller's full barrier comes before this
     ph = perf_ph_begin_cpu();
     NgxResult r = ngx_eval(cb, F.h, params, NULL);
     perf_ph_end(PERF_PH_DLSS_EVAL, ph);
