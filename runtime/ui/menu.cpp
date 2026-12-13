@@ -934,6 +934,12 @@ static void rows_render_options(const MenuTarget &target) {
         opt_toggle("DKB_SHADOW_HIGH", UI_MENU_SHADOW_HIGH, UI_MENU_SHADOW_HIGH_DESC);   // patch set shadowhi, at the next start
         opt_toggle("DKB_SHADOW_FAR", UI_MENU_SHADOW_FAR, UI_MENU_SHADOW_FAR_DESC);      // patch set shadowfar, at the next start
         opt_toggle("DKB_HUD_MINIMAL", UI_MENU_HUD_MINIMAL, UI_MENU_HUD_MINIMAL_DESC);   // patch set hudmin, at the next start
+        static const UiTextId hud[] = {UI_MENU_HUD_SHOWN, UI_MENU_HUD_DYNAMIC, UI_MENU_HUD_HIDDEN};
+        if (rt_patch_set("hudpanes") >= 0) {   // generated code older than the patch set has no pane callback
+            opt_choice("DKB_HUD_COUNTERS", UI_MENU_HUD_COUNTERS, hud, 3, UI_MENU_HUD_COUNTERS_DESC);      // dkb_hud.c, live
+            opt_choice("DKB_HUD_OBJECTIVE", UI_MENU_HUD_OBJECTIVE, hud, 3, UI_MENU_HUD_OBJECTIVE_DESC);   // dkb_hud.c, live
+            opt_choice("DKB_HUD_HEARTS", UI_MENU_HUD_HEARTS, hud, 3, UI_MENU_HUD_HEARTS_DESC);            // dkb_hud.c, live
+        }
     }
     // CRT filter and CRT lines after SMAA, the order of the present chain (vk_crt.c); the game's own HDR picture
     // bypasses them (SDR shaders), which the note says

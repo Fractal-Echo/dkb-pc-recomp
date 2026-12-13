@@ -45,6 +45,7 @@ int kern_core_away(void) { return 0; }
 void kern_core_back(int *away) {}
 void nvn_called(uint8_t *seen, const char *name) {}
 void movie_tick(Cpu *c) {}
+void dkb_hud_tick(void) {}
 void rt_frame_presented(const tex_t *tex, uint64_t n) {}
 int rt_ab(void) { return 0; }   // DKB_AB unset: every frame in an A block
 void rt_log(const char *fmt, ...) {

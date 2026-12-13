@@ -279,6 +279,13 @@
 # the window (window_filter) and before the menu is drawn, so the game's HUD is smoothed as well. Changes while the game
 # runs take effect at once.
 # smaa = off
+# Bananza only: the HUD's counters (gold, chips, items, return balloons, life and adrenaline bottles, cannon barrels), its
+# objective line and its hearts: shown (the default), dynamic (faded out, back for 4 s when a counter's number changes, 8 s
+# when the objective's text changes, 4 s after damage and while health is low) or hidden. Changes while the game runs take
+# effect at once; cutscenes and photo mode still hide the HUD.
+# hud_counters = shown
+# hud_objective = shown
+# hud_hearts = shown
 # CRT filter on the finished picture, the game's HUD included, after scaling and SMAA and before the menu: off (the
 # default), lottes_grille (Timothy Lottes' aperture grille), lottes_tv (the same, curved, with a shadow mask), hyllian
 # (Hyllian Fast) or zfast (zfast CRT). crt_lines is its virtual screen's lines: 240 (the default), 480 or 720, at most

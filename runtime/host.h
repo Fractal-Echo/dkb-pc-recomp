@@ -417,6 +417,8 @@ void rt_patch_switch(int set, int on);                     // at run time (live 
 void *rt_patch_page(void);                                 // the page the patched code reads (NULL without the table)
 void rt_guard_stats(uint64_t *checks, uint64_t *misses);   // pointer guards run and page-cache misses since the last call
 void dkb_camera_init(void);                                // camera patch callbacks, before hostfn_seal
+void dkb_hud_init(void);                                   // HUD pane builder callback (dkb_hud.c), before hostfn_seal
+void dkb_hud_tick(void);                                   // hud_counters/objective/hearts fades; each present
 void dkb_map_init(void);                                   // map screen enter and exit callbacks, before hostfn_seal
 void dkb_map_file_opened(const char *path);                // a stage file open ends the map bindings (input.c)
 void frame_step_init(void);                                // after rt_patches_init: the real-time step's first value

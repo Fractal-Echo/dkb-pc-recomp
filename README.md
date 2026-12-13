@@ -128,7 +128,9 @@ stalls in heavy scenes, on first runs and on CPUs with few threads.
 **Next: 0.8.0.** The next release is about:
 - The open crashes (#126, #642, #573, #707), with the input recordings players send.
 - AMD image problems: the stray particles (#524, #571).
-- A HUD that comes back only when a counter changes (#704), and the handheld numbers testers send (#671).
+- A dynamic HUD (#704), now on `bananza`: the counters, the objective and the hearts each shown, hidden or shown only
+  for a few seconds after they change (`hud_counters`, `hud_objective`, `hud_hearts`, F1 > Display); and the handheld
+  numbers testers send (#671).
 - macOS: the next steps of the native Metal back end (#151) beside MoltenVK.
 
 Progress: [roadmap #10](https://github.com/Lucas-blip-png/dkb-pc-recomp/issues/10). If you own a handheld, the
