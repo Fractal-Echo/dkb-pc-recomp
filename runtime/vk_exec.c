@@ -1540,6 +1540,9 @@ static const VkTexImage *scan_peek_locked(const dpool_ref *pool, uint64_t h) {
     return img;
 }
 
+// The first candidate that resolves wins. pre_dlss_scan keeps the candidates collected against a smaller scene target
+// it later replaced (scan_rt_larger): they come first but do not resolve, since the upscaler reads the real scene, so
+// clearing them on a re-latch is not needed, and would lose the real scene's when a later pass took the latch (#744).
 static int scan_resolve_cands(const ScanCand *cands, int ncand, uint32_t *target_rt_seq_out, uint64_t *scene_addr_out,
                               uint32_t *in_w_out, uint32_t *in_h_out, uint32_t *out_w_out, uint32_t *out_h_out) {
     if (!ncand) return 0;
@@ -1675,7 +1678,7 @@ static void pre_dlss_scan(const VkExec *ex_c, const uint64_t *handles, int n) {
                 uint64_t t = ((const p_jump *)a)->target;
                 if (t && !(nvn_handle_scan_flags(t) &
                            pre_dlss_want(scene_addr, cur_rt_is_cand, cur_rt_matches_scene, rt_seq, last_scene_rt_seq,
-                            scan_rt_larger(&cur_rt, cur_rt_is_cand, cur_rt_matches_scene, scene_addr, scene_w, scene_h))))
+                                         scan_rt_larger(&cur_rt, cur_rt_is_cand, cur_rt_matches_scene, scene_addr, scene_w, scene_h))))
                     break;
                 if (depth >= CALL_DEPTH) { h = NULL; continue; }
                 ret[depth++] = nvn_op_next(h);
