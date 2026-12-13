@@ -158,6 +158,7 @@ static void rkey_fill(const VkPipeState *s, const MtlShader *vsm, RKey *k) {
     k->raster_off = s->raster_discard != 0;
     k->a2c = s->ms.a2c != 0;
     uint32_t fs_out = s->fs ? gfx_shader_outputs(s->fs, NULL) : 0;
+    uint32_t fs_comp = s->fs ? gfx_shader_output_components(s->fs) : 0xffffffffu;
     int dsb = 0;
     for (int i = 0; i < k->n_color; i++) {
         MTLPixelFormat f = mtl_nvn_format(s->color_fmt[i], NULL);
@@ -176,6 +177,7 @@ static void rkey_fill(const VkPipeState *s, const MtlShader *vsm, RKey *k) {
     for (int i = 0; i < k->n_color; i++) {
         uint32_t m = s->chmask.mask >> (4 * i) & 0xf;
         if (s->fs && !(fs_out >> i & 1)) m = 0;
+        m &= fs_comp >> (4 * i) & 0xf;   // and components it never stores, as vk_pipeline.c target_wmask_with (#524)
         if (i == 1 && k->dsb) m = 0;   // output 1 is the second blend source
         if (k->color[i] == MTLPixelFormatInvalid) m = 0;
         k->wmask |= m << (4 * i);
