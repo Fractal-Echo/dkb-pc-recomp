@@ -41,7 +41,8 @@ def shader_adapter():
              'int gfx_shader_stage(', 'int gfx_shader_res_stage(', 'int gfx_shader_is_variant(',
              'const GfxShaderGeometry *gfx_shader_geometry(',
              'int gfx_shader_resources(', 'uint32_t gfx_shader_inputs(',
-             'uint32_t gfx_shader_outputs(', 'const uint8_t *gfx_shader_input_id(']
+             'uint32_t gfx_shader_outputs(', 'uint32_t gfx_shader_output_components(',
+             'const uint8_t *gfx_shader_input_id(']
     return '\n'.join([struct, enum] + [interface.function(source, name) for name in names])
 
 

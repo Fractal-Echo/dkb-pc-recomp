@@ -1697,15 +1697,23 @@ static int uses_src1(const VkPipeState *s) {
     return 0;
 }
 
+// The components of its colour outputs the fragment stage can store to; every one without a fragment stage.
+static uint32_t fs_components(const GfxShader *fs) { return fs ? gfx_shader_output_components(fs) : 0xffffffffu; }
+
 // Colour write mask of target i: NVN's channel mask, zero for a target outside the fragment shader's output map (SPH
 // omap). Maxwell leaves such a target untouched (nxnative 04-graphics.md, "Targets the fragment shader does not
 // write"); Vulkan writes undefined values, and on AMD they lit grass in front of Link as flat lime. Zeros are wrong
 // too: TOTK's half-res transparency pass binds its linear depth (R32F) as target 7, samples it in the same draws and
 // writes only targets 0-2, 4 and 5; zeroed, the depth that later passes rebuild from it was 0 in tiles, and the fog
 // over distant geometry showed rectangles of clear sky.
-static inline uint32_t target_wmask_with(const VkPipeState *s, int i, uint32_t om, int src1) {
+// The output map has one bit per component, and the same holds inside a target: a component the shader never stores
+// (oc, gfx_shader_output_components) is undefined in Vulkan. Bananza's Freezer Layer frost stores two of the four
+// channels of an RGBA8 target, and RADV wrote leftovers of the shader's arithmetic to the other two (issue #524), so
+// those channels are masked as well. oc errs towards "stored", which keeps NVN's mask.
+static inline uint32_t target_wmask_with(const VkPipeState *s, int i, uint32_t om, uint32_t oc, int src1) {
     uint32_t m = s->chmask.mask >> (4 * i) & 0xf;
     if (s->fs && !(om >> i & 1)) m = 0;
+    if (s->fs) m &= oc >> (4 * i) & 0xf;
     if (i == 1 && src1) m = 0;   // output 1 is the second blend source (spirv_dual_source)
     return m;
 }
@@ -1713,7 +1721,7 @@ static inline uint32_t target_wmask_with(const VkPipeState *s, int i, uint32_t o
 static uint32_t target_wmask(const VkPipeState *s, int i) {
     uint32_t om = s->fs ? gfx_shader_outputs(s->fs, NULL) : 0xffu;
     int src1 = i == 1 && s->fs && P.f_dual_src && uses_src1(s);
-    return target_wmask_with(s, i, om, src1);
+    return target_wmask_with(s, i, om, fs_components(s->fs), src1);
 }
 
 uint32_t vk_pipeline_target_wmask(const VkPipeState *s, int i) { return target_wmask(s, i); }
@@ -3914,7 +3922,9 @@ void vk_pipeline_set_dynamic_from(VkCommandBuffer cb, const VkPipeState *s, cons
         uint32_t om_p = (p->fs ? gfx_shader_outputs(p->fs, NULL) : 0xffu) & 0xffu;
         int src1_s = s->fs && P.f_dual_src && uses_src1(s);
         int src1_p = p->fs && P.f_dual_src && uses_src1(p);
-        if (om_s == om_p && ((s->fs != NULL) == (p->fs != NULL)) && src1_s == src1_p) return;
+        if (om_s == om_p && fs_components(s->fs) == fs_components(p->fs) && ((s->fs != NULL) == (p->fs != NULL)) &&
+            src1_s == src1_p)
+            return;
     }
     int n = target_count(s);
     if (!n) return;
@@ -3929,7 +3939,8 @@ void vk_pipeline_set_dynamic_from(VkCommandBuffer cb, const VkPipeState *s, cons
         else if (p->fs != s->fs) {
             uint32_t om_p = (p->fs ? gfx_shader_outputs(p->fs, NULL) : 0xffu) & 0xffu;
             int src1_p = p->fs && P.f_dual_src && uses_src1(p);
-            need_wm = om_s != om_p || ((s->fs != NULL) != (p->fs != NULL)) || src1_s != src1_p;
+            need_wm = om_s != om_p || fs_components(s->fs) != fs_components(p->fs) ||
+                      ((s->fs != NULL) != (p->fs != NULL)) || src1_s != src1_p;
         } else if (P.f_dual_src && s->fs && src1_s != uses_src1(p)) {
             need_wm = 1;
         }
@@ -3951,7 +3962,8 @@ void vk_pipeline_set_dynamic_from(VkCommandBuffer cb, const VkPipeState *s, cons
     }
     if (need_wm) {
         VkColorComponentFlags wm[8];
-        for (int i = 0; i < n; i++) wm[i] = target_wmask_with(s, i, om_s, src1_s);
+        uint32_t oc_s = fs_components(s->fs);
+        for (int i = 0; i < n; i++) wm[i] = target_wmask_with(s, i, om_s, oc_s, src1_s);
         rec_write_mask(P.set_wmask, cb, 0, (uint32_t)n, wm);
     }
 }

@@ -268,6 +268,12 @@ int main(void) {
         'static int geometry_spirv(', 'static int storage_contract_version(', 'int gfx_shader_is_nvn2(',
         'static int req_init(', 'static size_t build_request(')]
     pieces.append(function(production[production.rindex('static int reflect('):], 'static int reflect('))
+    if 'out_components_on()' in production:
+        # disk_load_from asks which colour components a fragment stage stores (tests/out_components_spirv_test.py covers
+        # that scan); the controls here are not about it, so it is off.
+        pieces.append('static int out_components_on(void) { return 0; }\n'
+                      'static uint32_t spirv_output_components(const uint32_t *w, uint64_t n) {'
+                      ' (void)w; (void)n; return ~0u; }')
     pieces += [function(production,name) for name in (
         'static void shader_free(', 'static void key_hex(', 'static int reflection_valid(',
         'static int spirv_complete(', 'static GfxShader *disk_load_from(', 'static GfxShader *disk_load(')]

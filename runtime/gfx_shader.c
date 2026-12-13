@@ -51,6 +51,7 @@
 #include "nvn_geometry_control.h"
 #include "platform/platform.h"
 #include "spirv_instance_c4.h"
+#include "spirv_out_components.h"
 #include "spirv_gs_fallback.h"
 
 #define CONTROL_SIZE 0x880
@@ -107,6 +108,9 @@ struct GfxShader {
     GfxShaderRes *res[GFX_RES_KINDS];
     int nres[GFX_RES_KINDS];
     uint32_t in_mask, out_mask;                            // user Locations of Input / Output variables
+    // FS: components of colour outputs 0-7 the module never stores to, four bits per output (spirv_out_components.h).
+    // Kept as "never stored" so that a shader object filled another way (zeroed, or copied) masks nothing.
+    uint32_t out_unstored;
     GfxShaderIo in[32], out[32];
     uint32_t local[3];
     GfxShaderGeometry geometry;
@@ -584,6 +588,19 @@ static void shader_free(GfxShader *s) {
 }
 
 enum { REFLECT_REQUIRE_C0 = 1, REFLECT_LOWERED_BODY = 2 };   // flags of reflect, disk_load_from and disk_load
+
+// DKB_OUT_COMPONENTS=0 keeps the write mask of colour components a fragment shader never stores (vk_pipeline.c
+// target_wmask_with), as before issue #524: for comparing, and as a way out if a title relies on those writes.
+static int out_components_on(void) {
+    static int on = -1;
+    if (on < 0) {
+        const char *e = cfg_get("DKB_OUT_COMPONENTS");
+        on = !(e && e[0] == '0' && !e[1]);
+        if (!on) rt_log("gfx_shader: DKB_OUT_COMPONENTS=0, colour components a shader never stores stay written");
+    }
+    return on;
+}
+
 static int reflect(GfxShader *s, int flags);
 
 // Inserts s, or frees it and returns the entry another thread inserted first.
@@ -669,6 +686,7 @@ static GfxShader *disk_load_from(const uint8_t key[32], const uint8_t *iid, int 
     s->reflection = (char *)res;
     s->reflection_size = res_size;
     if (!reflect(s, flags)) { shader_free(s); return NULL; }
+    if (s->stage == GFX_STAGE_FS && out_components_on()) s->out_unstored = ~spirv_output_components(s->spirv, s->words);
     return s;
 }
 
@@ -2928,6 +2946,8 @@ uint32_t gfx_shader_outputs(const GfxShader *s, GfxShaderIo io[32]) {
     if (io) memcpy(io, s->out, sizeof s->out);
     return s->out_mask;
 }
+
+uint32_t gfx_shader_output_components(const GfxShader *s) { return ~s->out_unstored; }
 
 void gfx_shader_local_size(const GfxShader *s, uint32_t local[3]) { memcpy(local, s->local, sizeof s->local); }
 

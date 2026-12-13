@@ -74,6 +74,7 @@ class ShaderAsyncDiskTest(unittest.TestCase):
             str(ROOT / 'tests/shader_async_disk.c'),
             str(runtime / 'sha256.c'),
             str(runtime / 'spirv_instance_c4.c'),
+            str(runtime / 'spirv_out_components.c'),   # gfx_shader.c reflect
             str(runtime / 'spirv_gs_fallback.c'),   # gfx_shader.c's geometry fallback copies
             str(runtime / 'boot_progress.c'),
             str(runtime / 'platform' / platform),
