@@ -362,6 +362,12 @@ static void crash_handler(const PlatCrash *x) {
     Cpu *c = kern_cpu();
     if (c) rt_guest_dump(c);
     else rt_logf("  not on a guest thread\n");
+    // Launchers may show only the end of the log, after the register dump and the frame chain.
+    rt_logf("Crash summary: %s %s (%s), %s (%#x) at %s+%#llx",
+            rt_game_version ? "TotK" : "Bananza", rt_game_display, rt_port_version,
+            x->what, x->code, x->module ? x->module : "dkb", (unsigned long long)x->offset);
+    if (f) rt_logf(", %s", ldr_describe(f, d, sizeof d));
+    rt_log_raw("\n", 1);
     fflush(stderr);
     // The dump comes last: it suspends the other threads and can hang on a lock one of them holds, and by now the
     // report is in the log. It holds game-derived memory (thread stacks): the line says so, since players copy this
