@@ -239,6 +239,8 @@ Other camera modes use the existing mouse-to-stick fallback. Each presented fram
 
 `DKB_STICK_DEADZONE` (0 to 50, default 8) is the gamepad stick dead zone in percent of full deflection, the same for both sticks. It is round: a stick inside the circle reads centred, and the rest of its travel is scaled to start at 0 at the edge, so full deflection still reaches full. Raise it for a stick that drifts. The game's own dead zone applies after it.
 
+`DKB_TRIGGER_THRESHOLD` (5 to 95, default 50) is how far ZL and ZR must be pressed, in percent of their travel, to count as the Switch's digital ZL and ZR buttons. Lower it for triggers that feel late.
+
 The stick direction bits (`StickLLeft` to `StickRDown`) are derived from the sticks at 50% deflection. A gamepad plugged in later is picked up within one second; with none connected the log says `input: no gamepad`.
 
 ## Nintendo Switch 2 controllers
@@ -287,7 +289,7 @@ controller in before starting the game, or set `pad_libusb = on` to keep libusb 
 loads `libusb-1.0.dll`; changes apply at the next start). With libusb on, such an XInput controller connected at the
 same time can still hang the start or the controller scan, so plug only one of them in when that happens. The Switch 1 HD packet setting (`rumble_hd`) does
 not apply to these controllers. RenHDrum can take over rumble for a physical USB Switch 2 Pro Controller
-if the SDL driver accepts its experimental HD Rumble 2 report (tested on Windows only). Otherwise the game uses two-motor rumble.
+if the SDL driver accepts its experimental HD Rumble 2 report (tested on Windows only). `rumble_strength` and `rumble_curve` also scale its amplitudes, relative to their defaults (130 and 0.6), so the defaults leave RenHDrum as the game sends it. Otherwise the game uses two-motor rumble.
 
 ### Through a bridge program
 
