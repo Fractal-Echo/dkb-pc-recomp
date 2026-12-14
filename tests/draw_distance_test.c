@@ -73,27 +73,31 @@ int main(void) {
     void *out;
     size_t out_n;
     size_t zn = sarc(model, z, sizeof z, &at);
-    CHECK(dd_build(z, zn, 50, 0, &out, &out_n) == 2);
+    CHECK(dd_build(z, zn, 50, 0, 0, &out, &out_n) == 2);
     uint8_t *b = unpack(out, out_n);
     uint32_t r = at + b[at + 12] + (b[at + 13] << 8);   // the member's root
     CHECK(getf(b + r + 8) == 150.0f);
     CHECK(getf(b + r + 20 + 12 + 8) == 50.0f);   // the dictionary in the array
     free(b), free(out);
-    CHECK(dd_build(z, zn, 200, 0, &out, &out_n) == 2);
+    CHECK(dd_build(z, zn, 200, 0, 0, &out, &out_n) == 2);
     b = unpack(out, out_n);
     CHECK(getf(b + r + 8) == 600.0f);
     free(b), free(out);
-    CHECK(dd_build(z, zn, 50, 1, &out, &out_n) == 0 && !out);   // no margins in a model archive
+    CHECK(dd_build(z, zn, 50, 1, 0, &out, &out_n) == 0 && !out);   // no margins in a model archive
 
     zn = sarc(system_, z, sizeof z, &at);
-    CHECK(dd_build(z, zn, 75, 1, &out, &out_n) == 2);
+    CHECK(dd_build(z, zn, 75, 1, 0, &out, &out_n) == 2);
     b = unpack(out, out_n);
     r = at + b[at + 12] + (b[at + 13] << 8);
     CHECK(getf(b + r + 8) == 30.0f && getf(b + r + 16) == 30.0f);
     free(b), free(out);
+    CHECK(dd_build(z, zn, 100, 1, 120, &out, &out_n) == 2);   // decoration_margin sets it outright, at any distance
+    b = unpack(out, out_n);
+    CHECK(getf(b + r + 8) == 120.0f && getf(b + r + 16) == 120.0f);
+    free(b), free(out);
 
     z[zn / 2] ^= 0xFF;   // a damaged frame is refused, not read
-    CHECK(dd_build(z, zn, 50, 1, &out, &out_n) == 0 && !out);
+    CHECK(dd_build(z, zn, 50, 1, 0, &out, &out_n) == 0 && !out);
     printf("draw_distance_test: %u checks, %u failures\n", checks, failures);
     return failures != 0;
 }
