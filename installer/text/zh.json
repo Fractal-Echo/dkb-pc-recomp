@@ -283,6 +283,7 @@
  "dkb.nup_version": "{path} 中是《蕉力全开》{version}（title version {title_version}），此安装程序不支持。支持：1.0.0 和 3.2.0。若要从同一文件构建本体 1.0.0，请用 --nup-package base 运行命令行安装程序。",
  "dkb.nup_zstd": "{path} 中的文件以 zstd 压缩存储，运行安装程序的 Python 无法解压。请使用 Python 3.14、安装 zstandard 包，或把 zstd 程序加入 PATH。",
  "step.dkb_data": "复制 ExeFS 并校验打包的 RomFS",
+ "step.dkb_aoc_folder": "打包附加内容文件夹",
  "step.dkb_translator": "准备着色器转译器",
  "step.dkb_shaders": "转换游戏着色器（只需一次，几分钟）",
  "step.dkb_wide": "准备 UltraWide 和 16:10 背景及 HUD 布局",

@@ -301,6 +301,7 @@
  "dkb.nup_version": "{path} holds Bananza {version} (title version {title_version}), which this setup does not support. Supported: 1.0.0 and 3.2.0. To build the base 1.0.0 from the same file, run the command-line setup with --nup-package base.",
  "dkb.nup_zstd": "{path} stores files compressed with zstd, and the Python that runs setup cannot decompress them. Use Python 3.14, install the zstandard package, or put a zstd program on PATH.",
  "step.dkb_data": "Copying ExeFS and verifying packed RomFS",
+ "step.dkb_aoc_folder": "Packing the add-on content folder",
  "step.dkb_translator": "Preparing the shader translator",
  "step.dkb_shaders": "Translating the game's shaders (once, a few minutes)",
  "step.dkb_wide": "Preparing UltraWide and 16:10 backgrounds and HUD layouts",

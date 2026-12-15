@@ -1240,6 +1240,61 @@ def set_romfs_dir(ctx, folder, nup=None):
                                                     'romfs_nup', nup, 'files'))
 
 
+class AocFolder(Step):
+    """Add-on content (DLC) given as an extracted folder with --dlc <folder> (cli.py dlc_folder gives each folder's RomFS
+    root and its index): packed like the game's RomFS by tools/dkb_pack_romfs.py, indexed by tools/romfs_index.py and
+    installed as aoc-<index>/romfs.bin and aoc-index.bin, the folder runtime/aoc_romfs.c reads. Only part of a run that
+    got the folder; a later setup without --dlc leaves the installed aoc-<index> folders alone. A .nup DLC is not this
+    step's: Data extracts it with the game."""
+    id = 'dkb_aoc_folder'
+
+    def folders(self, ctx):
+        return getattr(ctx.options, 'dlc_dirs', None) or ()
+
+    def enabled(self, ctx):
+        return bool(self.folders(ctx))
+
+    def key(self, ctx):
+        parts = [sha256(ctx.layout.tools / 'dkb_pack_romfs.py'), sha256(ctx.layout.tools / 'romfs_index.py')]
+        for root, index, _ in self.folders(ctx):
+            files = [(p.relative_to(root).as_posix(), p.stat().st_size, p.stat().st_mtime_ns) for p in tree_files(root)]
+            parts.append([index, files])
+        return digest(*parts)
+
+    def current(self, ctx, record):   # sizes only here; verify hashes them
+        try:
+            return all((ctx.dest / f'aoc-{i}' / name).stat().st_size == record['aoc'][str(i)][name]['size']
+                       for _, i, _ in self.folders(ctx) for name in ('romfs.bin', 'aoc-index.bin'))
+        except (KeyError, OSError):
+            return False
+
+    def verify(self, ctx, record):
+        try:
+            return all(sha256(ctx.dest / f'aoc-{i}' / name) == record['aoc'][str(i)][name]['sha256']
+                       for _, i, _ in self.folders(ctx) for name in ('romfs.bin', 'aoc-index.bin'))
+        except (KeyError, OSError):
+            return False
+
+    def run(self, ctx):
+        result = {}
+        for root, index, why in self.folders(ctx):
+            stage = ctx.temp / 'aoc-folder' / f'aoc-{index}'
+            owned_dir(ctx, stage)
+            run_tool(ctx, self.id, [ctx.layout.python, ctx.layout.tools / 'dkb_pack_romfs.py', '--dir', root,
+                                     '--out', stage], name=f'{self.id}-pack-{index}')
+            run_tool(ctx, self.id, [ctx.layout.python, ctx.layout.tools / 'romfs_index.py', '--romfs', stage,
+                                     '--out', stage / 'index'], name=f'{self.id}-index-{index}')
+            copy_file(stage / 'index' / 'romfs-index.bin', stage / 'aoc-index.bin')
+            count = len(json.loads((stage / 'index.json').read_text(encoding='utf-8'))['files'])
+            result[str(index)] = {}
+            for name in ('romfs.bin', 'aoc-index.bin'):
+                copy_file(stage / name, ctx.dest / f'aoc-{index}' / name)
+                installed = ctx.dest / f'aoc-{index}' / name
+                result[str(index)][name] = {'size': installed.stat().st_size, 'sha256': sha256(installed)}
+            ctx.reporter.log(f'aoc: index {index}: {count} files (folder {root}; index from {why})')
+        return {'aoc': result}
+
+
 class Translator(Step):
     id = 'dkb_translator'
 
@@ -1855,7 +1910,7 @@ class Cleanup(Step):
 
 
 def all_steps():
-    return [Check(), Data(), Translator(), Lift(), Compile(), Shaders(), WideLayouts(), PadPrompts(), Fsr4(), Fsr4fi(),
+    return [Check(), Data(), AocFolder(), Translator(), Lift(), Compile(), Shaders(), WideLayouts(), PadPrompts(), Fsr4(), Fsr4fi(),
             Dlss(), Renhdrum(), Prepare(), Cleanup()]
 
 

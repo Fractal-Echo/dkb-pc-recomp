@@ -15,6 +15,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from installer import bananza as b
+from installer import cli
 from installer.events import Reporter, load_catalog, render
 from installer.guilogic import Catalog, Form
 from installer.layout import Layout
@@ -817,7 +818,7 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
         self.assertEqual(code, 0, events)
         self.assertEqual(self.calls, [])
         self.assertEqual({e['step'] for e in events if e['type']=='step' and e['state']=='skipped'},
-                         {'dkb_data','dkb_translator','lift','compile','dkb_shaders','dkb_wide','dkb_prompts','dkb_fsr4','dkb_fsr4fi','dkb_dlss','dkb_renhdrum','dkb_verify'})
+                         {'dkb_data','dkb_aoc_folder','dkb_translator','lift','compile','dkb_shaders','dkb_wide','dkb_prompts','dkb_fsr4','dkb_fsr4fi','dkb_dlss','dkb_renhdrum','dkb_verify'})
 
     def test_update_reuses_installed_romfs_without_rescanning_sources(self):
         self.assertEqual(self.run_install()[0], 0)
@@ -1983,6 +1984,57 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
         code, events = self.run_install()
         self.assertEqual(code, 1)
         self.assertEqual(next(e['id'] for e in events if e['type'] == 'error'), 'dkb.in_place_nx')
+
+    def dlc_folder(self, name='dlc dump', nested=True):
+        folder = Path(self.work.name) / name
+        files = folder / 'romfs' if nested else folder
+        (files / 'sub').mkdir(parents=True)
+        (files / 'sub' / 'bonus.bin').write_bytes(b'bonus')
+        (files / 'top.bin').write_bytes(b'top')
+        return folder
+
+    def test_dlc_folder_installs_beside_a_game_folder(self):
+        for name in ('romfs_index.py', 'check_content.py'):
+            shutil.copy(ROOT/'tools'/name, self.root/'tools')
+        root, index, _ = cli.dlc_folder(self.dlc_folder())
+        self.options.dlc_dirs = [(root, index, 'test')]
+        code, events = self.run_install()
+        self.assertEqual(code, 0, events)
+        self.assertEqual(index, 1)
+        self.assertTrue((self.dest/'aoc-1'/'romfs.bin').is_file())
+        self.assertEqual((self.dest/'aoc-1'/'aoc-index.bin').read_bytes()[:8], b'TOTKRFS1')
+        self.assertIn('dkb_aoc_folder', b.statefile.load(self.dest, b.STATE)['steps'])
+        # The same folder again changes nothing; a changed file packs it again.
+        self.calls.clear()
+        self.assertEqual(self.run_install()[0], 0)
+        self.assertEqual([c for c in self.calls if c[0] == 'dkb_aoc_folder'], [])
+        (root / 'top.bin').write_bytes(b'changed')
+        self.assertEqual(self.run_install()[0], 0)
+        self.assertTrue([c for c in self.calls if c[0] == 'dkb_aoc_folder'])
+        # A rebuild without --dlc leaves the installed folder alone.
+        self.options.dlc_dirs = []
+        self.assertEqual(self.run_install()[0], 0)
+        self.assertTrue((self.dest/'aoc-1'/'romfs.bin').is_file())
+
+    def test_dlc_folder_index_comes_from_a_title_id_in_its_path(self):
+        folder = self.dlc_folder('040074A01BF13002 dump', nested=False)
+        self.assertEqual(cli.dlc_folder(folder)[1:2], (2,))
+        self.assertEqual(cli.dlc_folder(self.dlc_folder('no id'))[1], 1)
+        # an application id with bit 12 set: its add-ons are id + 0x1000 + n, so only the low 12 bits count
+        self.assertEqual(cli.dlc_folder(self.dlc_folder('0100A00000015003'))[1], 3)
+        # the base game's own id in a folder above is passed over, not read as index 0
+        base = Path(self.work.name) / '0100A00000014000'
+        base.mkdir()
+        inner = base / 'dlc'
+        (inner / 'romfs').mkdir(parents=True)
+        (inner / 'romfs' / 'a.bin').write_bytes(b'a')
+        self.assertEqual(cli.dlc_folder(inner)[1], 1)
+        with self.assertRaises(ValueError):
+            cli.dlc_folder(self.dlc_folder('040074A01BF13040'))   # index 64
+        empty = Path(self.work.name) / 'empty'
+        empty.mkdir()
+        with self.assertRaises(ValueError):
+            cli.dlc_folder(empty)
 
     def test_nup_split_into_base_and_dlc_files(self):
         base = self.write_nup()
