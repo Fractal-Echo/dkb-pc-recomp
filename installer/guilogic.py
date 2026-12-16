@@ -25,7 +25,7 @@ from . import state as statefile
 from .events import render
 
 TEXT = Path(__file__).resolve().parent / 'text'
-UI_LANGUAGES = ('en', 'ru', 'zh')
+UI_LANGUAGES = ('en', 'ru', 'zh', 'it')
 NUP_SEP = '|'   # between the files of the .nup field: not a character a Windows file name can hold
 STEP_ORDER = ('check', 'extract', 'lift', 'compile', 'prepare', 'cleanup')
 DKB_STEP_ORDER = ('check', 'dkb_data', 'dkb_aoc_folder', 'dkb_translator', 'lift', 'compile', 'dkb_shaders', 'dkb_wide', 'dkb_prompts',
@@ -34,6 +34,7 @@ DKB_STEP_ORDER = ('check', 'dkb_data', 'dkb_aoc_folder', 'dkb_translator', 'lift
 PARAM_NAMES = {'lang': 'lang.', 'known': 'lang.', 'step': 'step.', 'input': 'param.input.'}
 LANG_RU = 0x19   # primary language id of Russian in a Windows LANGID
 LANG_ZH = 0x04   # primary language id of Chinese, Simplified or Traditional, in a Windows LANGID
+LANG_IT = 0x10   # primary language id of Italian in a Windows LANGID
 
 
 def load_texts(lang):
@@ -88,11 +89,13 @@ def flat(value):
 
 def windows_ui_language():
     """'ru' when the display language (Windows; elsewhere LC_ALL, LC_MESSAGES or LANG) is Russian, 'zh' when it is
-    Chinese, else 'en'."""
+    Chinese, 'it' when it is Italian, else 'en'."""
     if os.name != 'nt':
         loc = (os.environ.get('LC_ALL') or os.environ.get('LC_MESSAGES') or os.environ.get('LANG') or '').lower()
         if loc.startswith('ru'):
             return 'ru'
+        if loc.startswith('it'):
+            return 'it'
         return 'zh' if loc.startswith(('zh', 'chinese')) else 'en'
     try:
         langid = ctypes.windll.kernel32.GetUserDefaultUILanguage()
@@ -101,11 +104,13 @@ def windows_ui_language():
     primary = langid & 0x3ff
     if primary == LANG_RU:
         return 'ru'
+    if primary == LANG_IT:
+        return 'it'
     return 'zh' if primary == LANG_ZH else 'en'
 
 
 def default_game_language(ui):
-    return {'ru': 'ru', 'zh': 'zh-Hans'}.get(ui, 'en-US')
+    return {'ru': 'ru', 'zh': 'zh-Hans', 'it': 'it'}.get(ui, 'en-US')
 
 
 def gib(n):

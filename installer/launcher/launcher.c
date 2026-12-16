@@ -45,9 +45,11 @@
 
 #define LANGID_RUSSIAN 0x19
 #define LANGID_CHINESE 0x04
+#define LANGID_ITALIAN 0x10
 
 int russian;
 int chinese;
+int italian;
 
 void fill(wchar_t *out, size_t cap, const wchar_t *tmpl, const wchar_t *const *pairs)
 {
@@ -200,6 +202,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE previous, LPWSTR args, int show)
     LANGID display = GetUserDefaultUILanguage();
     russian = (display & 0x3ff) == LANGID_RUSSIAN;
     chinese = (display & 0x3ff) == LANGID_CHINESE;
+    italian = (display & 0x3ff) == LANGID_ITALIAN;
     if (!args) args = L"";
     DWORD n = GetModuleFileNameW(NULL, exe, PATH_CHARS);
     if (n == 0 || n >= PATH_CHARS) { ask(NULL, T(PYTHON_MISSING), MB_OK | MB_ICONERROR); return 1; }

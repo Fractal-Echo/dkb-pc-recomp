@@ -2,10 +2,10 @@
 
 A front end over the CLI (docs/installer.md): it collects the game files, the keys file path, the game language and the
 install folder, runs `python -m installer ...` as a subprocess and shows its JSON events. Decisions live in guilogic.py;
-this file only draws. The window text is in installer/text/<en|ru|zh>.json under "ui.*" and "launcher.*" ids.
+this file only draws. The window text is in installer/text/<en|ru|zh|it>.json under "ui.*" and "launcher.*" ids.
 
     --selftest [--shots DIR]   build every screen in each language and close by itself (PNG per screen with --shots)
-    --lang en|ru|zh            window language (default: the Windows display language)
+    --lang en|ru|zh|it         window language (default: the Windows display language)
 
 Started by the launcher (installer/launcher/launcher.c: --base <DKB-Recomp> --launcher <exe>) the window also has a
 home screen: Play, the release check at start (off with the screen's tick box, --no-update-check or
