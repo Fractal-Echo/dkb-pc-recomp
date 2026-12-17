@@ -34,9 +34,18 @@ Like tools/make_release.py, both need one game version extracted and lifted firs
 
 The folder contains nothing derived from the game: check_content runs over it before the script finishes, then the
 folder's own python runs a check-only installer pass and the window's --selftest.
+
+The folder is built for the machine the script runs on: x86-64, or AArch64 (DKB-Setup-...-aarch64.AppImage, built on an
+arm64 machine, the CI's ubuntu-24.04-arm). Valve publishes no sniper SDK for AArch64, so there the same glibc 2.31 comes
+from Debian 11 (bullseye) arm64 (bullseye_sysroot): the packages of BULLSEYE_SEEDS and the libraries and headers they
+depend on, from pinned archive.debian.org indexes, each .deb checked against its index; SDL3 (which bullseye lacks) built
+from source into it; a link-time libvulkan.so in place of bullseye's 1.2.162 loader, which lacks the 1.3 core the runtime
+calls. Adapted from mkw-recomp @ 5a970521 tools/build/sysroot.py (MIT, THIRD_PARTY_NOTICES.md).
 """
 import argparse
+import lzma
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -63,8 +72,14 @@ GAME = 'totk'
 STUB = False
 STUB_GEN = None
 
+# The machine the folder is built on and for: the pins below, the sysroot and every --target follow it.
+ARCH = 'aarch64' if platform.machine().lower() in ('aarch64', 'arm64') else 'x86_64'
+TRIPLE = f'{ARCH}-linux-gnu'
+ARM = ARCH == 'aarch64'
+
 LLVM_VERSION = '23.1.4'
 LLVM_MAJOR = LLVM_VERSION.split('.')[0]
+LLVM_TOP = f'LLVM-{LLVM_VERSION}-Linux-{"ARM64" if ARM else "X64"}'
 SNIPER = '3.0.20261021.266025'
 SNIPER_URL = 'https://repo.steampowered.com/steamrt-images-sniper/snapshots'
 # spirv-as and spirv-dis for the FSR 4 frame generation pack (tools/fsr4fi/static.py): the release of the spirv-as the
@@ -72,15 +87,16 @@ SNIPER_URL = 'https://repo.steampowered.com/steamrt-images-sniper/snapshots'
 SPIRV_TOOLS_VERSION = '2026.1'
 SPIRV_HEADERS_COMMIT = '04f10f650d514df88b76d25e83db360142c7b174'
 PINS = {
-    'llvm-linux': (f'https://github.com/llvm/llvm-project/releases/download/llvmorg-{LLVM_VERSION}/'
-                   f'LLVM-{LLVM_VERSION}-Linux-X64.tar.xz',
+    'llvm-linux': (f'https://github.com/llvm/llvm-project/releases/download/llvmorg-{LLVM_VERSION}/{LLVM_TOP}.tar.xz',
+                   '9b27cf263d711aa6ebfd4045ab241d947bd09b3cd19ffa5728f48a80c9eb3a91' if ARM else
                    '25d814fda50d5fb0084b42be09605d8b1595d49d5e2e03a3345d7e112ff6f9f3'),
     'llvm-license': (f'https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-{LLVM_VERSION}/llvm/LICENSE.TXT',
                      '8d85c1057d742e597985c7d4e6320b015a9139385cff4cbae06ffc0ebe89afee'),   # the binary release carries none
     'sniper-sdk': (f'{SNIPER_URL}/{SNIPER}/com.valvesoftware.SteamRuntime.Sdk-amd64%2Ci386-sniper-sysroot.tar.gz',
                    '8f71947035f97925a311b2ed753f22efcf2f13d6f1631945b8e537f8903ce2cf'),
     'python-linux': ('https://github.com/astral-sh/python-build-standalone/releases/download/20261026/'
-                     'cpython-3.14.10%2B20261026-x86_64-unknown-linux-gnu-install_only.tar.gz',
+                     f'cpython-3.14.10%2B20261026-{ARCH}-unknown-linux-gnu-install_only.tar.gz',
+                     'dcc31ce7b9ddbbffac160da7fff0cc069054f43eca52382a7d0eebf94e985b88' if ARM else
                      '1b38024924eb7f4cf0cab45d7b871d1f1991354190fccd2625ac7529a43786e2'),
     # GitHub regenerated this tag's archive by 12 Dec 2026 with new compression: its files are byte for byte those of
     # git archive of core-9-0-4 (b68a3762), only the tarball's hash changed.
@@ -88,7 +104,9 @@ PINS = {
                       'fa2eb37e131e52bc8421d069f6ba755c81955b6bb8c42a2576369f0100c75c10'),
     'tk-linux-src': ('https://github.com/tcltk/tk/archive/refs/tags/core-9-0-4.tar.gz',
                      'ab9bd89fcff2e1248b7a9c097035f817fa0725285028c95686fdb92db65bc148'),
-    'ninja-linux': ('https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-linux.zip',
+    'ninja-linux': ('https://github.com/ninja-build/ninja/releases/download/v1.13.2/'
+                    + ('ninja-linux-aarch64.zip' if ARM else 'ninja-linux.zip'),
+                    'fd2cacc8050a7f12a16a2e48f9e06fca5c14fc4c2bee2babb67b58be17a607fc' if ARM else
                     '5749cbc4e668273514150a80e387a957f933c6ed3f5f11e03fb30955e2bbead6'),
     'zstd-src': ('https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz',
                  'eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3'),
@@ -101,10 +119,19 @@ PINS = {
                           '1b220e3eec1714f0451b0e3652979bd280edf10893f617837b88e6359a804ded'),
     # appimagetool and the type-2 runtime from release tags, not "continuous", whose uploads change under the same
     # URL and would stop the build at the hash check
-    'appimagetool': ('https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage',
+    'appimagetool': (f'https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-{ARCH}.AppImage',
+                     'f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158' if ARM else
                      'ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0'),
-    'appimage-runtime': ('https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64',
+    'appimage-runtime': (f'https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-{ARCH}',
+                         '00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444' if ARM else
                          '2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d'),
+    # AArch64 only (bullseye_sysroot; its SDL3 is tools/make_release.py's sdl3-src): the Debian 11 arm64 package
+    # indexes in their final state (11.11 and the last security updates)
+    'bullseye-main-arm64': ('https://archive.debian.org/debian/dists/bullseye/main/binary-arm64/Packages.xz',
+                            '71a52585dc5ca78e5d682e13fc702a077c2b14355bce020ab0ff94e4ef84107a'),
+    'bullseye-security-arm64': ('https://archive.debian.org/debian-security/dists/bullseye-security/main/binary-arm64/'
+                                'Packages.xz',
+                                '5624f634ddd2daa0ac2c32dfd3baf289a1d7a5e46cee1edf58735b0d7340bdae'),
 }
 mr.PINS.update(PINS)   # one cache (toolchain/release-dl) and one fetch for both releases
 
@@ -148,8 +175,7 @@ def tar_extract(name, dest, members, strip=0):
 # ---- llvm/ and the sysroot -------------------------------------------------------------------------------------------
 
 def build_llvm(out):
-    top = f'LLVM-{LLVM_VERSION}-Linux-X64'
-    src = tar_extract('llvm-linux', WORK / 'llvm-linux', [f'{top}/{m}' for m in LLVM_MEMBERS], strip=1)
+    src = tar_extract('llvm-linux', WORK / f'llvm-linux-{ARCH}', [f'{LLVM_TOP}/{m}' for m in LLVM_MEMBERS], strip=1)
     dst = out / 'llvm'
     shutil.copytree(src, dst, symlinks=True, ignore=shutil.ignore_patterns('.unpacked'))
     strip(dst / 'bin', dst / 'bin' / 'llvm-strip')
@@ -167,9 +193,11 @@ def strip(where, tool):
             subprocess.run([str(tool), '--strip-unneeded', str(p)], check=True)
 
 
-def full_sysroot():
+def full_sysroot(llvm):
     """The sniper SDK's x86_64 compile and link files in toolchain/release-work/sniper, absolute symlinks made relative
-    (the SDK points some at /lib and /usr/lib, which outside its container are the host's)."""
+    (the SDK points some at /lib and /usr/lib, which outside its container are the host's). AArch64: bullseye_sysroot."""
+    if ARM:
+        return bullseye_sysroot(llvm)
     root = WORK / 'sniper'
     if (root / '.relinked').is_file() and (root / 'usr/share/doc/libxft2/copyright').is_file():
         return root
@@ -187,7 +215,194 @@ def full_sysroot():
 
 
 def sysroot_cc(llvm, sysroot):
-    return f'{llvm / "bin" / "clang"} --target=x86_64-linux-gnu --sysroot={sysroot} -fuse-ld=lld'
+    return f'{llvm / "bin" / "clang"} --target={TRIPLE} --sysroot={sysroot} -fuse-ld=lld'
+
+
+# ---- AArch64: the Debian 11 sysroot ------------------------------------------------------------------------------------
+# Adapted from mkw-recomp's tools/build/sysroot.py (MIT, THIRD_PARTY_NOTICES.md): the package closure, the .deb
+# extraction, SDL3 built against it and the link-time Vulkan loader. Here it is built on the arm64 machine itself, so
+# bullseye's own wayland-scanner runs directly.
+
+# What a compile and link of the runtime, of SDL3 (which loads its libraries at run time: headers are enough) and of
+# Tcl/Tk with Xft read, plus the packages whose copyright files collect_licenses copies (gcc-10-base holds
+# libgcc's and libstdc++'s; the closure keeps only lib* and -dev dependencies, so it is named here).
+BULLSEYE_SEEDS = ['libc6-dev', 'libgcc-10-dev', 'libstdc++-10-dev', 'gcc-10-base', 'libopus-dev', 'libvpx-dev', 'libvulkan-dev',
+                  'libx11-dev', 'libxext-dev', 'libxrandr-dev', 'libxcursor-dev', 'libxi-dev', 'libxfixes-dev',
+                  'libxss-dev', 'libxtst-dev', 'libxkbcommon-dev', 'libwayland-dev', 'wayland-protocols', 'libegl-dev',
+                  'libpulse-dev', 'libasound2-dev', 'libpipewire-0.3-dev', 'libdbus-1-dev', 'libudev-dev', 'libdrm-dev',
+                  'libgbm-dev', 'libxft-dev', 'libxrender-dev', 'libfontconfig1-dev', 'libfreetype-dev']
+# What SDL3 may need at load time: it loads everything else itself (SDL_DEPS_SHARED).
+SDL_NEEDED = {'libc.so.6', 'libm.so.6', 'libdl.so.2', 'libpthread.so.0', 'librt.so.1', 'ld-linux-aarch64.so.1'}
+BULLSEYE_STAMP = f'bullseye-11.11-final-sdl3-{mr.SDL_VERSION}'
+
+
+def deb_index(pin):
+    """A Packages.xz index (pinned by hash) as {package: fields}."""
+    out = {}
+    archive = 'debian-security' if 'security' in pin else 'debian'
+    for block in lzma.decompress(mr.fetch(pin).read_bytes()).decode().split('\n\n'):
+        f, key = {}, None
+        for line in block.splitlines():
+            if line[:1] in (' ', '\t') and key:
+                f[key] += '\n' + line
+            elif ':' in line:
+                key, v = line.split(':', 1)
+                f[key] = v.strip()
+        if 'Package' in f:
+            f['archive'] = archive
+            out[f['Package']] = f
+    return out
+
+
+def deb_closure(pk, seeds):
+    """seeds and what they depend on: libraries, headers and data only (no interpreters or tools)."""
+    provides = {}
+    for name, f in pk.items():
+        for p in f.get('Provides', '').split(','):
+            provides.setdefault(p.split('(')[0].strip(), name)
+
+    def keep(n):
+        return ((n.startswith('lib') or n.endswith('-dev') or n in ('linux-libc-dev', 'wayland-protocols'))
+                and not n.startswith(('libperl', 'libpython', 'libglib2.0-dev-bin', 'libc-dev-bin', 'libc-bin')))
+
+    done, todo = set(), list(seeds)
+    while todo:
+        n = todo.pop()
+        n = n if n in pk else provides.get(n, n)
+        if n in done or n not in pk:
+            continue
+        done.add(n)
+        for field in ('Pre-Depends', 'Depends'):
+            for alt in pk[n].get(field, '').split(','):
+                for choice in alt.split('|'):
+                    d = choice.split('(')[0].split(':')[0].strip()
+                    d = d if d in pk else provides.get(d, '')
+                    if d:
+                        if keep(d) or d in seeds:
+                            todo.append(d)
+                        break
+    return sorted(done)
+
+
+def deb_extract(deb, dst):
+    """The data.tar of a .deb (an ar archive) into dst."""
+    import io
+    import tarfile
+    data = deb.read_bytes()
+    at = 8   # "!<arch>\n", then 60-byte member headers
+    while at < len(data):
+        name, size = data[at:at + 16].decode().strip().rstrip('/'), int(data[at + 48:at + 58])
+        body = data[at + 60:at + 60 + size]
+        if name.startswith('data.tar'):
+            with tarfile.open(fileobj=io.BytesIO(body)) as t:
+                t.extractall(dst, filter='tar')
+            return
+        at += 60 + size + (size & 1)
+    sys.exit(f'{deb}: no data.tar')
+
+
+def deb_install(pk, names, dst):
+    for n in names:
+        f = pk[n]
+        pin = f'deb-{n}'
+        mr.PINS[pin] = (f'https://archive.debian.org/{f["archive"]}/{f["Filename"]}', f['SHA256'])
+        deb_extract(mr.fetch(pin), dst)
+    print(f'bullseye: {len(names)} packages into {dst}')
+
+
+def bullseye_sysroot(llvm):
+    """Debian 11 arm64 in toolchain/release-work/bullseye-arm64: glibc 2.31 and GCC 10's libstdc++ as in the sniper
+    SDK, SDL3 (mr.SDL_VERSION, as on Windows) built into it, and a link-time libvulkan.so for the 1.3 core."""
+    root = WORK / 'bullseye-arm64'
+    if (root / f'.{BULLSEYE_STAMP}').is_file():
+        return root
+    shutil.rmtree(root, ignore_errors=True)
+    root.mkdir(parents=True)
+    pk = deb_index('bullseye-main-arm64')
+    pk.update(deb_index('bullseye-security-arm64'))   # bullseye-security's newer builds over main
+    deb_install(pk, deb_closure(pk, BULLSEYE_SEEDS), root)
+    # wayland-scanner 1.18 for SDL's Wayland code: a newer one writes calls bullseye's libwayland lacks
+    # (wl_proxy_marshal_flags). Its packages go to host/ without libc6, and it runs on this machine's C library.
+    deb_install(pk, [n for n in deb_closure(pk, ['libwayland-bin']) if n != 'libc6'], root / 'host')
+    for p in root.rglob('*'):   # absolute links point into this machine: made relative
+        if p.is_symlink() and os.readlink(p).startswith('/'):
+            base = root / 'host' if (root / 'host') in p.parents else root
+            target = base / os.readlink(p).lstrip('/')
+            p.unlink()
+            p.symlink_to(os.path.relpath(target, p.parent))
+    vulkan_stub(llvm, root)
+    build_sdl3(llvm, root)
+    (root / f'.{BULLSEYE_STAMP}').write_text('')
+    return root
+
+
+def vulkan_stub(llvm, root):
+    """A link-time libvulkan.so exporting every function the pinned vulkan_core.h declares, in place of bullseye's
+    1.2.162 loader, which lacks the 1.3 core the runtime calls. Only links read it: the player's own loader runs the
+    game, and bullseye's libvulkan1 copyright still goes into licenses/."""
+    vk = tar_extract('vulkan-headers-src', WORK / 'vulkan-headers', ['Vulkan-Headers-1.4.363/include',
+                                                                     'Vulkan-Headers-1.4.363/LICENSE.md'], strip=1)
+    names = sorted(set(re.findall(r'VKAPI_ATTR \S+ VKAPI_CALL (vk\w+)\(',
+                                  (vk / 'include' / 'vulkan' / 'vulkan_core.h').read_text())))
+    src = WORK / 'vulkan_stub.c'
+    src.write_text(''.join(f'void {n}(void) {{}}\n' for n in names))
+    lib = root / 'usr' / 'lib' / TRIPLE
+    for p in lib.glob('libvulkan.so*'):
+        p.unlink()
+    run([llvm / 'bin' / 'clang', f'--target={TRIPLE}', f'--sysroot={root}', '-fuse-ld=lld', '-shared', '-nostdlib',
+         '-fPIC', '-Wl,-soname,libvulkan.so.1', '-o', lib / 'libvulkan.so.1', src])
+    (lib / 'libvulkan.so').symlink_to('libvulkan.so.1')
+    print(f'vulkan stub: {len(names)} functions')
+
+
+def build_sdl3(llvm, root):
+    """SDL3 into the sysroot's usr (libSDL3.so.0 beside the other libraries, as in the sniper SDK), loading X11,
+    Wayland, PulseAudio, PipeWire, ALSA and the rest at run time so that it needs only glibc."""
+    src = mr.unpack('sdl3-src') / f'SDL3-{mr.SDL_VERSION}'
+    build = WORK / 'sdl3-build-arm64'
+    shutil.rmtree(build, ignore_errors=True)
+    host = root / 'host'
+    scanner = WORK / 'wayland-scanner-arm64'
+    scanner.write_text(f'#!/bin/sh\nLD_LIBRARY_PATH="{host}/usr/lib/{TRIPLE}:{host}/lib/{TRIPLE}" '
+                       f'exec "{host}/usr/bin/wayland-scanner" "$@"\n')
+    scanner.chmod(0o755)
+    # A scanner that does not run is not an error to SDL's configure: it only leaves Wayland out.
+    run([scanner, '--version'], capture_output=True)
+    ninja = mr.unpack('ninja-linux') / 'ninja'
+    ninja.chmod(0o755)
+    pc = [root / 'usr' / 'lib' / TRIPLE / 'pkgconfig', root / 'usr' / 'share' / 'pkgconfig']
+    env = dict(os.environ, PKG_CONFIG_SYSROOT_DIR=str(root), PKG_CONFIG_PATH='',
+               PKG_CONFIG_LIBDIR=os.pathsep.join(map(str, pc)))
+    run(['cmake', '-S', src, '-B', build, '-G', 'Ninja', f'-DCMAKE_MAKE_PROGRAM={ninja}', '-DCMAKE_BUILD_TYPE=Release',
+         f'-DCMAKE_C_COMPILER={llvm / "bin" / "clang"}', f'-DCMAKE_C_COMPILER_TARGET={TRIPLE}',
+         '-DCMAKE_SYSTEM_NAME=Linux', f'-DCMAKE_SYSTEM_PROCESSOR={ARCH}', f'-DCMAKE_SYSROOT={root}',
+         f'-DCMAKE_AR={llvm / "bin" / "llvm-ar"}', f'-DCMAKE_RANLIB={llvm / "bin" / "llvm-ranlib"}',
+         '-DCMAKE_SHARED_LINKER_FLAGS=-fuse-ld=lld', '-DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld',
+         # headers and libraries only from the sysroot
+         '-DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY', '-DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY',
+         '-DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=ONLY', '-DCMAKE_FIND_ROOT_PATH_MODE_PROGRAM=NEVER',
+         f'-DCMAKE_INSTALL_PREFIX={root / "usr"}', f'-DCMAKE_INSTALL_LIBDIR=lib/{TRIPLE}', '-DSDL_STATIC=OFF',
+         '-DSDL_TEST_LIBRARY=OFF', '-DSDL_TESTS=OFF', '-DSDL_EXAMPLES=OFF', '-DSDL_RPATH=OFF', '-DSDL_DEPS_SHARED=ON',
+         f'-DWAYLAND_SCANNER={scanner}'], env=env, stdout=subprocess.DEVNULL)
+    run(['cmake', '--build', build], stdout=subprocess.DEVNULL)
+    run(['cmake', '--install', build], stdout=subprocess.DEVNULL)
+    # the sysroot's own paths in its pkg-config file, as for the Debian packages (PKG_CONFIG_SYSROOT_DIR adds the root)
+    sdl_pc = root / 'usr' / 'lib' / TRIPLE / 'pkgconfig' / 'sdl3.pc'
+    sdl_pc.write_text(sdl_pc.read_text().replace(str(root), ''))
+    doc = root / 'usr' / 'share' / 'doc' / 'libsdl3-0'   # where the sniper SDK has it (collect_licenses)
+    doc.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src / 'LICENSE.txt', doc / 'copyright')
+    lib = (root / 'usr' / 'lib' / TRIPLE / 'libSDL3.so.0').resolve()
+    dyn = subprocess.run(['readelf', '-d', str(lib)], capture_output=True, text=True, check=True).stdout
+    extra = {line.split('[', 1)[1].rstrip(']') for line in dyn.splitlines() if '(NEEDED)' in line} - SDL_NEEDED
+    if extra:
+        sys.exit(f'{lib} links {" ".join(sorted(extra))}: their SDL_*_SHARED options are off')
+    # The video back ends it loads at run time: SDL_WAYLAND and SDL_X11 stay ON in the cache when configure drops one.
+    body = lib.read_bytes()
+    lost = [so for so in ('libwayland-client.so.0', 'libX11.so.6') if so.encode() not in body]
+    if lost:
+        sys.exit(f'{lib} does not load {" ".join(lost)}: SDL\'s configure left that video back end out')
+    print(f'SDL3 {mr.SDL_VERSION}: {lib.name}, X11 and Wayland loaded at run time')
 
 
 # ---- runtime/deps, bin/ --------------------------------------------------------------------------------------------
@@ -226,7 +441,7 @@ def build_bin(out, llvm, sysroot):
     run([sys.executable, ROOT / 'tools' / 'build_xlate.py', '--out', xl, '--llvm', llvm, '--sysroot', sysroot])
     shutil.copy2(xl / 'dkb_xlate', b / 'dkb_xlate')
     shutil.copy2(xl / 'dkb_xlate.id', b / 'dkb_xlate.id')
-    sdl = (sysroot / 'usr' / 'lib' / 'x86_64-linux-gnu' / 'libSDL3.so.0').resolve()
+    sdl = (sysroot / 'usr' / 'lib' / TRIPLE / 'libSDL3.so.0').resolve()
     shutil.copy2(sdl, b / 'libSDL3.so.0')
     if GAME == 'dkb':
         for tool in build_spirv_tools(llvm, sysroot, b / 'ninja'):
@@ -246,7 +461,7 @@ def spirv_tools_dirs():
 def spirv_tools_configure(src, headers, build, llvm, sysroot, ninja):
     """The cmake command that configures SPIRV-Tools for the release: the release's clang against the sniper sysroot
     (glibc 2.31) and libstdc++ linked in, so the two programs need no more of the player's system than the game."""
-    target = f'--target=x86_64-linux-gnu --sysroot={sysroot}'
+    target = f'--target={TRIPLE} --sysroot={sysroot}'
     return ['cmake', '-S', src, '-B', build, '-G', 'Ninja', f'-DCMAKE_MAKE_PROGRAM={ninja}', '-DCMAKE_BUILD_TYPE=Release',
             f'-DCMAKE_C_COMPILER={llvm / "bin" / "clang"}', f'-DCMAKE_CXX_COMPILER={llvm / "bin" / "clang++"}',
             f'-DCMAKE_C_FLAGS={target}', f'-DCMAKE_CXX_FLAGS={target}',
@@ -315,7 +530,7 @@ def used_sysroot_files(out, llvm, sysroot, rtlib_build):
     probe = CHECK / 'sysroot-probe'
     shutil.rmtree(probe, ignore_errors=True)
     probe.mkdir(parents=True)
-    cc = [llvm / 'bin' / 'clang', '--target=x86_64-linux-gnu', f'--sysroot={sysroot}', '-I', out / 'runtime',
+    cc = [llvm / 'bin' / 'clang', f'--target={TRIPLE}', f'--sysroot={sysroot}', '-I', out / 'runtime',
           '-I', out / 'runtime' / 'deps' / 'include', '-I', CHECK / 'rtlib']
     for i, src in enumerate([*(out / 'runtime' / n for n in sorted(build_game.INSTALL_SIDE)),
                              ROOT / 'installer' / 'hostcheck.c']):
@@ -325,7 +540,7 @@ def used_sysroot_files(out, llvm, sysroot, rtlib_build):
         if (probe / f'{i}.d').is_file():
             used.update(re.findall(r'\S+', (probe / f'{i}.d').read_text().replace('\\\n', ' ')))
     trace = subprocess.run([str(c) for c in [
-        llvm / 'bin' / 'clang', '--target=x86_64-linux-gnu', f'--sysroot={sysroot}', *build_game.LINK_FLAGS[:3],
+        llvm / 'bin' / 'clang', f'--target={TRIPLE}', f'--sysroot={sysroot}', *build_game.LINK_FLAGS[:3],
         '-Wl,--trace', '-Wl,--unresolved-symbols=ignore-all', '-Wl,--whole-archive', out / 'runtime' / 'libdkbrt.a',
         '-Wl,--no-whole-archive', '-L', out / 'runtime' / 'deps' / 'lib',
         *RELEASE_LIBS, '-o', probe / 'trace.out']],
@@ -346,21 +561,22 @@ def used_sysroot_files(out, llvm, sysroot, rtlib_build):
     # variants pull in bits/stdio.h and others), and the setup compiles the generated code, hostcheck and the
     # install-side sources with flags of its own
     inc = sysroot / 'usr' / 'include'
-    arch = inc / 'x86_64-linux-gnu'
+    arch = inc / TRIPLE
     files.update(p for p in [*inc.glob('*.h'), *arch.glob('*.h')] if p.is_file())
     for d in (arch / 'bits', arch / 'sys', arch / 'gnu', arch / 'asm', inc / 'linux', inc / 'asm-generic'):
         files.update(p for p in d.rglob('*') if p.is_file() or p.is_symlink())
     # The C runtime whole, for PIE links (hostcheck) as well as the game's: lld's trace names the libraries a link
     # script loads but not the script (libc.so, libm.so, libgcc_s.so), and clang's GCC detection needs the crt objects
-    lib = sysroot / 'usr' / 'lib' / 'x86_64-linux-gnu'
+    lib = sysroot / 'usr' / 'lib' / TRIPLE
     for name in GLIBC_LIBS:
         files.update(p for p in lib.glob(f'lib{name}[._]*') if p.suffix in ('.so', '.a') or '.so' in p.name)
-        files.update(p for p in (sysroot / 'lib' / 'x86_64-linux-gnu').glob(f'lib{name}.so*'))
+        files.update(p for p in (sysroot / 'lib' / TRIPLE).glob(f'lib{name}.so*'))
     files.update(lib.glob('*crt*.o'))
-    files.update((sysroot / 'lib64').glob('ld-linux*'))
-    files.update((sysroot / 'lib' / 'x86_64-linux-gnu').glob('ld-linux*'))
-    files.update((sysroot / 'lib' / 'x86_64-linux-gnu').glob('libgcc_s.so*'))
-    gcc = next((sysroot / 'usr' / 'lib' / 'gcc' / 'x86_64-linux-gnu').iterdir())
+    files.update((sysroot / 'lib64').glob('ld-linux*'))   # x86-64; AArch64's loader is in lib/
+    files.update((sysroot / 'lib').glob('ld-linux*'))
+    files.update((sysroot / 'lib' / TRIPLE).glob('ld-linux*'))
+    files.update((sysroot / 'lib' / TRIPLE).glob('libgcc_s.so*'))
+    gcc = next((sysroot / 'usr' / 'lib' / 'gcc' / TRIPLE).iterdir())
     files.update(p for p in gcc.iterdir() if p.name.startswith('crt') or p.name in GCC_LIBS)
     return files
 
@@ -402,7 +618,7 @@ def build_tk_xft(out, llvm, sysroot):
     env = dict(os.environ, CC=sysroot_cc(llvm, sysroot),
                PKG_CONFIG_SYSROOT_DIR=str(sysroot),
                PKG_CONFIG_LIBDIR=os.pathsep.join(str(sysroot / p) for p in
-                   ('usr/lib/x86_64-linux-gnu/pkgconfig', 'usr/share/pkgconfig')),
+                   (f'usr/lib/{TRIPLE}/pkgconfig', 'usr/share/pkgconfig')),
                PKG_CONFIG_PATH='')
     sources = {}
     for name in ('tcl', 'tk'):
@@ -426,7 +642,7 @@ def build_tk_xft(out, llvm, sysroot):
         shutil.copy2(lib / name, dst / name)
     # libXft is not on every desktop (the old Tk did not need it) and without it _tkinter fails to import, so the
     # window would not open at all. python's RPATH ($ORIGIN/../lib) finds these beside the Tk library.
-    sys_lib = sysroot / 'usr' / 'lib' / 'x86_64-linux-gnu'
+    sys_lib = sysroot / 'usr' / 'lib' / TRIPLE
     for pattern in ('libXft.so.2*', 'libXrender.so.1*'):
         for f in sys_lib.glob(pattern):
             shutil.copy2(f, dst / f.name, follow_symlinks=False)
@@ -551,7 +767,7 @@ def write_appimage(out, path):
     tool.chmod(0o755)
     runtime = mr.fetch('appimage-runtime')
     path.parent.mkdir(parents=True, exist_ok=True)
-    env = dict(os.environ, ARCH='x86_64', APPIMAGE_EXTRACT_AND_RUN='1')
+    env = dict(os.environ, ARCH=ARCH, APPIMAGE_EXTRACT_AND_RUN='1')
     run([tool, '--no-appstream', '--runtime-file', runtime, out, path], env=env)
     print(f'{path}: {mr.mib(path.stat().st_size)}')
 
@@ -753,7 +969,7 @@ def main():
     if args.fetch_toolchain:
         out.mkdir(parents=True, exist_ok=True)
         llvm = build_llvm(out)
-        sysroot = full_sysroot()
+        sysroot = full_sysroot(llvm)
         build_deps(out, llvm, sysroot)
         # Mirror the full sysroot into the toolchain dir so CI can cache one tree.
         dst = out / 'llvm' / 'sysroot'
@@ -790,7 +1006,7 @@ def main():
         shutil.rmtree(out)
     out.mkdir(parents=True, exist_ok=True)
     llvm = build_llvm(out)
-    sysroot = full_sysroot()
+    sysroot = full_sysroot(llvm)
     build_deps(out, llvm, sysroot)
     build_bin(out, llvm, sysroot)
     rtlib = runtime_lib(out, llvm, sysroot)

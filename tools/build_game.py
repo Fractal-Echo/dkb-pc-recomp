@@ -939,7 +939,8 @@ def main():
         RT_FLAGS.append('-fdenormal-fp-math=dynamic')
     if args.sysroot and not WIN:
         # Every compile and the link: the game then needs no newer glibc than the sysroot's (the Steam Runtime's)
-        sysroot = ['--target=x86_64-linux-gnu', cmd_arg(f'--sysroot={flag_path(args.sysroot.resolve())}')]
+        sysroot = [f'--target={"x86_64" if X86 else "aarch64"}-linux-gnu',
+                   cmd_arg(f'--sysroot={flag_path(args.sysroot.resolve())}')]
         GEN_FLAGS[:0] = sysroot
         RT_FLAGS[:0] = sysroot
         LINK_FLAGS[:0] = sysroot
@@ -1046,10 +1047,10 @@ def main():
     print(f'{below_root(exe)}: file {mib(exe.stat().st_size)}, '
           f'image {mib(image)}; ' + ', '.join(f'{k} {mib(v)}' for k, v in shown))
     # x86-64 reaches 2 GiB with RIP-relative addressing; AArch64's adrp reaches 4 GiB from each instruction
-    if image > (4 * GiB if DARWIN else 3 * GiB // 2):
-        print(f'build_game: warning: image over {"4" if DARWIN else "1.5"} GiB; '
-              f'{"adrp (PC-relative)" if DARWIN else "RIP-relative"} code reaches only '
-              f'{"4" if DARWIN else "2"} GiB', file=sys.stderr)
+    if image > (4 * GiB if not X86 else 3 * GiB // 2):
+        print(f'build_game: warning: image over {"4" if not X86 else "1.5"} GiB; '
+              f'{"adrp (PC-relative)" if not X86 else "RIP-relative"} code reaches only '
+              f'{"4" if not X86 else "2"} GiB', file=sys.stderr)
 
 
 if __name__ == '__main__':

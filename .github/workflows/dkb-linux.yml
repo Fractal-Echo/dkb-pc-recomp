@@ -40,7 +40,16 @@ jobs:
             --out build/ci-gate
 
   image:
-    runs-on: ubuntu-24.04
+    # Built on the machine it is for (tools/make_release_linux.py follows the runner): x86-64, and AArch64 on GitHub's
+    # arm64 runners. The container's ubuntu:24.04 base is multi-arch.
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     needs: [gate]
     steps:
@@ -58,16 +67,16 @@ jobs:
         run: |
           python tools/make_release_linux.py --game dkb --stub \
             --out build/release/DKB-Setup-linux \
-            --appimage build/release/DKB-Setup-x86_64.AppImage \
+            --appimage build/release/DKB-Setup-${{ matrix.arch }}.AppImage \
             --ci-container
       - name: Smoke-test the AppImage
         env:
           DKB_SETUP_HOME: ${{ runner.temp }}/dkb-setup
-        run: xvfb-run -a ./build/release/DKB-Setup-x86_64.AppImage --appimage-extract-and-run --selftest
+        run: xvfb-run -a ./build/release/DKB-Setup-${{ matrix.arch }}.AppImage --appimage-extract-and-run --selftest
       - uses: actions/upload-artifact@v4
         with:
-          name: DKB-Setup-linux-selfcontained
+          name: DKB-Setup-linux-selfcontained-${{ matrix.arch }}
           path: |
-            build/release/DKB-Setup-x86_64.AppImage
-            build/release/DKB-Setup-x86_64.AppImage.zsync
+            build/release/DKB-Setup-${{ matrix.arch }}.AppImage
+            build/release/DKB-Setup-${{ matrix.arch }}.AppImage.zsync
           if-no-files-found: ignore

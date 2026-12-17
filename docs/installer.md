@@ -510,6 +510,13 @@ library instead of compiling `runtime/` from source. It needs a lifted game (or 
 against `tools/ci/stub/dkb100`) and .NET 10 at pack time. The release workflow (`.github/workflows/dkb-release.yml`)
 builds it with `--stub` and publishes only the AppImage (`--tarball` still packs the folder as a `.tar.gz`, but the release no longer uploads it); the AppImage entry is `python/bin/python3 -m installer.gui` and `--check` and `--prove` apply as above.
 
+On an AArch64 machine the same script builds `DKB-Setup-aarch64.AppImage` (the release workflow on GitHub's
+`ubuntu-24.04-arm` runners): LLVM, Python, ninja, appimagetool and the AppImage runtime are their arm64 builds, and the
+sysroot is Debian 11 arm64 instead of the sniper SDK, which Valve publishes for x86-64 only. Debian 11 has the same
+glibc 2.31 and GCC 10; its packages come from pinned archive.debian.org indexes, SDL3 (which it lacks) is built from
+source into it, and a link-time `libvulkan.so` stands in for its 1.2.162 loader (the player's own loader runs the game).
+The game it builds runs on 4 KiB and 16 KiB page kernels (Asahi Linux).
+
 ```
 AppRun                starts python/bin/python3 -m installer.gui (no bytecode written into the read-only mount)
 totk-setup.desktop, totk-setup.png
