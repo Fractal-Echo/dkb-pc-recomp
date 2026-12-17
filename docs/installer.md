@@ -236,7 +236,11 @@ offered, unless the window was started with `--allow-downgrade`); or GitHub coul
 works). A release made before the launcher (no `dkb-release.txt`) is offered with its page only. Versions compare by
 their numbers (0.10.0 is newer than 0.9.9, the commit after `+` does not count); pre-releases and drafts are never
 offered. The tick box under it turns the check at start off (`launcher.json` `"check_updates": false`); Check now still
-asks once. `--no-update-check` and `DKB_NO_UPDATE_CHECK=1` turn it off as well.
+asks once. While the window stays open with the tick box on, it asks again 6 hours after each answer (15 minutes after one that
+failed), never during an update. When a check finds an installable newer release, the window asks once per start, from
+the home screen only: Update now (the same as the Update button), Later (the home screen keeps its Update button and the
+next start asks again) or Skip this version (`launcher.json` `"skip_tag"`; a later release asks again, and the Update
+button stays). `--no-update-check` and `DKB_NO_UPDATE_CHECK=1` turn it off as well.
 
 **The update**, on one click:
 

@@ -281,6 +281,7 @@ class Settings:
     """launcher.json in the base folder: the install folder and whether to look for a new release at start."""
     dest: str = ''
     check_updates: bool = True
+    skip_tag: str = ''   # the release the player chose "Skip this version" for: the window stops asking about that one
 
     @classmethod
     def load(cls, base):
@@ -291,15 +292,16 @@ class Settings:
         if not isinstance(data, dict):
             return cls()
         return cls(dest=data['dest'] if isinstance(data.get('dest'), str) else '',
-                   check_updates=data.get('check_updates') is not False)
+                   check_updates=data.get('check_updates') is not False,
+                   skip_tag=data['skip_tag'] if isinstance(data.get('skip_tag'), str) else '')
 
     def save(self, base):
         path = Path(base) / SETTINGS
         tmp = path.with_name(SETTINGS + '.tmp')
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            tmp.write_text(json.dumps({'dest': self.dest, 'check_updates': self.check_updates}, indent=1,
-                                      ensure_ascii=False) + '\n', encoding='utf-8')
+            tmp.write_text(json.dumps({'dest': self.dest, 'check_updates': self.check_updates,
+                                  'skip_tag': self.skip_tag}, indent=1, ensure_ascii=False) + '\n', encoding='utf-8')
             os.replace(tmp, path)
         except OSError:
             pass
@@ -351,6 +353,19 @@ def update_status(offer, error, allow_downgrade=False):
     if offer.direction < 0:
         return ('ui.update_older', {'tag': offer.tag}), update.may_install(offer, allow_downgrade)
     return ('ui.update_none', {}), False
+
+
+def next_check_ms(error):
+    """Milliseconds until the launcher's next release check: 15 minutes after a check that failed (offline, so the
+    next one soon finds the network back), 6 hours after one that was answered."""
+    return 15 * 60 * 1000 if error else 6 * 3600 * 1000
+
+
+def should_ask(offer, offered, skip_tag, asked_tag):
+    """True when the window should ask the player about this check's answer: an installable release newer than this
+    one (offered, from update_status) whose tag is neither the skipped one (saved) nor the one already asked in this
+    window (asked_tag)."""
+    return bool(offered and offer is not None and offer.direction > 0 and offer.tag not in (skip_tag, asked_tag))
 
 
 def release_page(url):

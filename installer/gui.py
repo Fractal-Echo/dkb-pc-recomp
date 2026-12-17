@@ -43,8 +43,8 @@ from . import update
 from .runner import InstallError
 from .guilogic import (DKB_STEP_ORDER, NUP_SEP, DONE, FAILED, GAME_EXE, PENDING, RUNNING, SKIPPED, UI_LANGUAGES, Catalog, Form, Launcher, Model,
                        Process, Settings, amount, default_dest, default_game_language, describe_event, install_state,
-                       libraries_failed, parse_line, play_command, play_env, previous_version, release_page, run_precompile,
-                       update_status, warm_command, windows_ui_language, _run_precompile_proc)
+                       libraries_failed, next_check_ms, parse_line, play_command, play_env, previous_version, release_page,
+                       run_precompile, should_ask, update_status, warm_command, windows_ui_language, _run_precompile_proc)
 
 POLL_MS = 100
 GLYPH = {PENDING: '\u25cb', RUNNING: '\u25b6', DONE: '\u2714', SKIPPED: '\u2013', FAILED: '\u2716'}
@@ -174,6 +174,9 @@ class App:
         self.offer = None                # the latest release (update.Offer) once the check answered
         self.update_line = (('ui.update_checking' if check_updates else 'ui.update_off'), {})
         self.update_offered = False
+        self.check_timer = None          # the pending root.after id of the next timed check
+        self.ask_offer = None            # an offer to ask the player about, once the home screen shows
+        self.asked_tag = ''              # the tag asked about in this window: asked once per window
         self.update_stop = threading.Event()
         self.precompile_stop = threading.Event()
         self.precompile_running = False
@@ -708,6 +711,7 @@ class App:
     def show_home(self):
         self.refresh_home()
         self.show('home')
+        self.ask_update()
 
     def refresh_home(self):
         if not self.launcher:
@@ -752,9 +756,28 @@ class App:
         self.settings.check_updates = bool(self.check_var.get())
         self.settings.save(self.launcher.base)
         self.launcher.note(f'check at start: {"on" if self.settings.check_updates else "off"}')
+        self.schedule_check(False)
+
+    def schedule_check(self, error):
+        """Replace the pending timed check by one in next_check_ms(error); none when the setting is off."""
+        if self.check_timer is not None:
+            self.root.after_cancel(self.check_timer)
+            self.check_timer = None
+        if self.launcher and self.settings.check_updates and not self.closing:
+            self.check_timer = self.root.after(next_check_ms(error), self.timed_check)
+
+    def timed_check(self):
+        self.check_timer = None
+        if self.update_running or self.process:   # not under a running update or setup: try again later
+            self.schedule_check(True)
+        else:
+            self.check_now()
 
     def check_now(self):
         """The release check in the background: the home screen says what it found, and never waits for it."""
+        if self.check_timer is not None:   # a check by hand or at start replaces the timed one
+            self.root.after_cancel(self.check_timer)
+            self.check_timer = None
         self.update_line, self.offer, self.update_offered = ('ui.update_checking', {}), None, False
         self.check_button.state(['disabled'])
         self.refresh_home()
@@ -776,6 +799,53 @@ class App:
         self.update_line, self.update_offered = update_status(offer, error, self.launcher.allow_downgrade)
         self.check_button.state(['!disabled'])
         self.refresh_home()
+        self.schedule_check(error is not None)
+        if should_ask(offer, self.update_offered, self.settings.skip_tag, self.asked_tag):
+            self.ask_offer = offer
+            self.ask_update()
+
+    def ask_update(self):
+        """Open the update question for ask_offer when nothing else is going on: the home screen shows, and no setup run
+        or update is running. Otherwise it stays pending and show_home asks again when home shows."""
+        offer = self.ask_offer
+        if offer is None or self.screen != 'home' or self.process or self.update_running or self.closing:
+            return
+        self.ask_offer = None
+        self.asked_tag = offer.tag
+        dialog = tk.Toplevel(self.root)
+        dialog.title(self.cat('ui.update_ask_title'))
+        dialog.transient(self.root)
+        frame = ttk.Frame(dialog, padding=PAD)
+        frame.pack(fill='both', expand=True)
+        ttk.Label(frame, text=self.cat('ui.update_ask_title'), style='Sub.TLabel').pack(anchor='w')
+        ttk.Label(frame, text=self.cat('ui.update_ask_line', tag=offer.tag, current=self.layout.release),
+                  wraplength=520, justify='left').pack(anchor='w', pady=(6, 0))
+        notes = '\n'.join((offer.notes or '').strip().splitlines()[:12])[:800].strip()
+        if notes:
+            text = tk.Text(frame, height=8, width=70, wrap='word', font=(self.ui_font, 9), relief='flat')
+            text.insert('1.0', notes)
+            text.configure(state='disabled')
+            text.pack(fill='x', pady=(8, 0))
+
+        def close(then=None):
+            dialog.grab_release()
+            dialog.destroy()
+            if then:
+                then()
+
+        def skip():
+            self.settings.skip_tag = offer.tag
+            self.settings.save(self.launcher.base)
+            self.launcher.note(f'update to {offer.tag} skipped')
+
+        bar = ttk.Frame(frame)
+        bar.pack(fill='x', pady=(12, 0))
+        ttk.Button(bar, text=self.cat('ui.update_ask_now'), style='Accent.TButton',
+                   command=lambda: close(self.start_update)).pack(side='right')
+        ttk.Button(bar, text=self.cat('ui.update_ask_later'), command=close).pack(side='right', padx=(0, 8))
+        ttk.Button(bar, text=self.cat('ui.update_ask_skip'), command=lambda: close(skip)).pack(side='right', padx=(0, 8))
+        dialog.protocol('WM_DELETE_WINDOW', close)   # the window's X is Later
+        dialog.grab_set()
 
     def start_update(self):
         """Download, check and unpack the offered release in the background, then hand over to its window."""

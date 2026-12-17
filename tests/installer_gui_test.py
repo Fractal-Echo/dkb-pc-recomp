@@ -33,7 +33,7 @@ from installer.runner import Context  # noqa: E402
 from installer.steps import all_steps  # noqa: E402
 from installer.guilogic import (Catalog, DONE, FAILED, Form, GAME_EXE, Model, PENDING, Process, RUNNING,  # noqa: E402
                                 SKIPPED, UI_LANGUAGES, amount, describe_event, needs_legacy_warm, parse_line,
-                                parse_warm_progress, run_precompile,
+                                parse_warm_progress, run_precompile, Settings, next_check_ms, should_ask,
                                 windows_ui_language)
 
 INSTALLED = ROOT / 'build' / 'install-test'
@@ -852,6 +852,28 @@ class PrecompileTest(unittest.TestCase):
         self.assertEqual(env['DKB_TOOLS_VERSION'], '0.5.4')
         self.assertEqual(env['PATH'], os.environ['PATH'])
         self.assertNotIn('DKB_TOOLS_VERSION', play_env(None))
+
+    def test_next_check_ms(self):
+        self.assertEqual(next_check_ms(False), 6 * 3600 * 1000)
+        self.assertEqual(next_check_ms(True), 15 * 60 * 1000)
+
+    def test_should_ask(self):
+        offer = SimpleNamespace(tag='0.8.0', direction=1)
+        self.assertTrue(should_ask(offer, True, '', ''))
+        self.assertFalse(should_ask(offer, True, '0.8.0', ''))     # skipped
+        self.assertFalse(should_ask(offer, True, '', '0.8.0'))     # already asked in this window
+        self.assertFalse(should_ask(offer, False, '', ''))         # not installable
+        self.assertFalse(should_ask(None, True, '', ''))
+        self.assertFalse(should_ask(SimpleNamespace(tag='0.7.0', direction=0), True, '', ''))
+        self.assertFalse(should_ask(SimpleNamespace(tag='0.6.0', direction=-1), True, '', ''))
+        self.assertTrue(should_ask(offer, True, '0.7.9', '0.7.9'))   # a new tag after a skip asks again
+
+    def test_settings_skip_tag_round_trip(self):
+        with tempfile.TemporaryDirectory() as d:
+            Settings(dest='D:\\G', skip_tag='0.8.0').save(d)
+            self.assertEqual(Settings.load(d).skip_tag, '0.8.0')
+            (Path(d) / 'launcher.json').write_text(json.dumps({'skip_tag': 5}), encoding='utf-8')
+            self.assertEqual(Settings.load(d).skip_tag, '')
 
 
 if __name__ == '__main__':
