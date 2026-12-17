@@ -363,8 +363,8 @@
 # lang = en-US
 # System mode reported to the game: docked or handheld.
 # operation_mode = docked
-# Language of the settings menu and the overlay: en, ru, zh-Hans or pt-BR. Default: the system language, Chinese,
-# Russian or Portuguese, English if it is none of them.
+# Language of the settings menu and the overlay: en, ru, zh-Hans, pt-BR or it. Default: the system language, Chinese,
+# Russian, Portuguese or Italian, English if it is none of them.
 # menu_lang = en
 # Show a short hint about the settings menu (F1, or Minus + Plus on a controller) for 15 seconds at start-up: 0 or 1.
 # menu_hint = 1
