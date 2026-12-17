@@ -721,6 +721,25 @@ int vk_dlss_scene_draw(const VkExec *ex) {
     return 1;
 }
 
+// The projection's x and y scales the scene's draws used, from the view-projection rows: with an orthonormal view,
+// row 0 of P*V has length sqrt(P00^2 + P02^2) and row 1 sqrt(P11^2 + P12^2). The block's own projection rows can
+// disagree: in the wardrobe at an ultrawide output they keep a 16:9 x scale while the draws use the wide one, and the
+// occlusion built from them showed offset, narrower copies of the characters (#759). Gameplay's rows agree (the #450
+// dump: row 0 of the view-projection has length 1.358, P00 1.358), so this changes nothing there.
+static void scale_from_vp(const float cam[44], float proj[16]) {
+    static int told;
+    for (int r = 0; r < 2; r++) {
+        const float *v = cam + 12 + 4 * r;
+        float len2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2], off = proj[4 * r + 2], s2 = len2 - off * off;
+        float *p = &proj[5 * r], s = s2 > 0 ? sqrtf(s2) : 0;
+        if (s > 1e-4f && fabsf(fabsf(*p) / s - 1) > 0.01f) {
+            if (!told++) rt_log("ao: the camera block's projection row %d scale %.4f differs from its view-projection's "
+                                "%.4f; the occlusion takes the view-projection's", r, fabsf(*p), s);
+            *p = copysignf(s, *p);
+        }
+    }
+}
+
 // The ambient occlusion's input (vk_gtao.c): the scene noted since the last evaluation when its depth is w x h, as a
 // depth view (kept for the image's life, vk_exec_target_view) and the projection rows. Without a temporal upscaler
 // nothing else takes the note, so it is used up here and a frame without the scene (a menu) finds none.
@@ -731,6 +750,7 @@ int vk_scene_depth(uint32_t w, uint32_t h, VkImageView *zv, float proj[16]) {
     if (ok) {
         *zv = vk_exec_target_view(&S.z, S.zfmt, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_DEPTH_BIT, S.zlevel, S.zlayer, 1, 0);
         memcpy(proj, S.cam + 28, 16 * sizeof *proj);
+        scale_from_vp(S.cam, proj);
         ok = *zv != VK_NULL_HANDLE;
     }
     if (!vk_temporal_wanted()) S.have = 0;
