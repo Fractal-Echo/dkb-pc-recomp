@@ -146,8 +146,9 @@ def main(argv=None):
     ap.add_argument('--lang', help='game language, a Switch language code (en-US, en-GB, ja, de, ru, ...)')
     ap.add_argument('--dest', type=Path, required=True, help='install folder')
     ap.add_argument('--root', type=Path, help='release folder or repository (default: the folder above installer/)')
-    ap.add_argument('--temp', type=Path, help='temp folder (default: temp/ of the release on Windows, .setup-temp in '
-                                              'the install folder on Linux, build/install-temp in a repository)')
+    ap.add_argument('--temp', type=Path, help='temp folder (default for Bananza: .dkb-setup beside the install folder, '
+                                              'or inside it for the AppImage; for TotK .setup-temp in the install '
+                                              'folder; build/install-temp in a Windows checkout)')
     ap.add_argument('--verify', action='store_true', help='hash every kept file, also those this release made')
     ap.add_argument('--clean', action='store_true',
                     help='Bananza: delete the kept build files (generated C, objects, logs) of the install in --dest')

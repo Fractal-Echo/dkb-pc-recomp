@@ -1900,7 +1900,7 @@ class Cleanup(Step):
     id, always = 'cleanup', True
 
     def run(self, ctx):
-        # The generated C and the objects stay (about 1.3 GB): the next update relifts and recompiles only what changed
+        # The generated C and the objects stay (about 1.2 GB): the next update relifts and recompiles only what changed
         # (Lift writes unchanged chunks without touching them, build_game.py --stage-runtime compares the runtime by
         # content), where deleting them made every update relift and recompile everything.
         for name in ('data', 'build/wide-overlays', 'xlate', 'dotnet-home', 'nuget'):
@@ -1931,8 +1931,12 @@ def write_owner(path, value):
 
 def nested_work(dest, temp, layout_temp):
     """True when the work folder goes inside dest: the AppImage's mount is read-only and its folder may sit on a
-    full disk, so with no --temp the install folder (on the player's chosen drive) holds it."""
-    return bool(os.environ.get('APPIMAGE')) and not temp and not layout_temp
+    full disk, so with no --temp the install folder (on the player's chosen drive) holds it. The same when dest's
+    parent exists but cannot be written, such as an install folder at the root of an SD card on a Steam Deck
+    (/run/media/deck/<card>, owned by root)."""
+    if temp or layout_temp:
+        return False
+    return bool(os.environ.get('APPIMAGE')) or (dest.parent.is_dir() and not os.access(dest.parent, os.W_OK))
 
 
 def fix_temp_env(temp):

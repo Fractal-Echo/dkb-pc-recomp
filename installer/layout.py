@@ -13,7 +13,6 @@ Release (docs/installer.md "Release layout"), root = the unpacked folder:
     data/shader_list.tsv    the MacNativeGames shader list
     dkb.ini.example
     VERSION                 the release version, one line
-    temp/                   the default temp folder (created)
 
 Linux release (the AppImage's folder, docs/installer.md "Linux release"): python/bin/python3 (python-build-standalone,
 with tkinter), llvm/ with clang, lld and llvm-ar plus llvm/sysroot (the glibc headers and libraries the game links
