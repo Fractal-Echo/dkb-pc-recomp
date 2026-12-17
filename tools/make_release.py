@@ -548,6 +548,9 @@ def c_wide(text):
 LAUNCHER_TEXT = ('title', 'python_missing', 'confirm', 'checking', 'downloading', 'unpacking', 'no_release', 'network',
                  'checksum', 'unpack_failed', 'write_failed', 'start_failed')
 LAUNCHER = 'DKB-Launcher.exe'   # the standalone download: the same file as the folder's DKB-Setup.exe
+# The same file again, the program recomplauncher.json names for prepare and start: RecompLauncher 0.95 never takes a
+# program named like a setup for the game, so with only DKB-Setup.exe its Play ran bin/ninja.exe (#756).
+GAME_PROGRAM = 'DKB-Recomp.exe'
 DEPENDENT_LOAD_FLAG = '0x800'   # LOAD_LIBRARY_SEARCH_SYSTEM32 for the launcher's static imports (build_launcher)
 
 
@@ -775,8 +778,10 @@ def main():
     build_bin(out, sdl)
     build_deps(out, sdl)
     runtime_lib(out, llvm)
-    build_sources(out, setup_program='DKB-Setup.exe')
+    build_sources(out, setup_program=GAME_PROGRAM)   # only the dkb profile uses it
     build_launcher(out, llvm)
+    if GAME == 'dkb':
+        shutil.copy2(out / (GAMES[GAME]['name'] + '.exe'), out / GAME_PROGRAM)
     collect_licenses(out)
     check_folder(out)
     check_bundle(out)

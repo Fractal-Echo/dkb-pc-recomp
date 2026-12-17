@@ -22,7 +22,8 @@ The package carries `recomplauncher.json` (source: `tools/release/recomplauncher
    extracted folder, leave both slots empty. Choose the update before the first build if you want 3.2.0.
    Switching an existing 1.0.0 install to 3.2.0 requires a fresh game folder.
 2. Runs `--prepare --source <copy> --dest <package folder>/game`, adding `--update=<file>` and `--dlc=<file or folder>` for the
-   selected add-ons. It uses `DKB-Setup.exe` on Windows, `setup.sh` on Linux or `setup.command` on macOS.
+   selected add-ons. It uses `DKB-Recomp.exe` on Windows (a copy of `DKB-Setup.exe`: RecompLauncher never takes a
+   program named like a setup for the game, #756), `setup.sh` on Linux or `setup.command` on macOS.
 3. Starts the installed game. The Windows and bundled Linux installers take `--play <package folder>/game`.
    The Linux and macOS source packages start `play.sh`.
 4. Backs up `game/profile` (the saves).
@@ -64,7 +65,7 @@ What another frontend can rely on, on every platform (#402):
   prints `progress <0..1> <text>` lines; without, JSON events. Exit codes: 0 done, 1 failed, 2 bad command line,
   3 cancelled. Running it again on the same `--dest` resumes or updates the install. `--dest DIR --clean` deletes the
   kept build files (generated C, objects, logs) of that install and prints the freed size. `--dest DIR --uninstall` removes the install and its build files but keeps `profile/`, `dkb.ini` and `mods/` (`--delete-saves` removes those too). `--help` lists every option.
-- **Play.** `DKB-Setup.exe --play [DIR]` (or the AppImage) starts the finished game in `DIR`, by default the install
+- **Play.** `DKB-Setup.exe --play [DIR]` (or `DKB-Recomp.exe`, the same file, or the AppImage) starts the finished game in `DIR`, by default the install
   folder the launcher remembers, with no window, waits for it and returns its exit code; 1 when there is no finished
   install there.
 - **Game.** Start `dkb` (`dkb.exe` on Windows) from its own folder. `--set KEY=VALUE`, repeatable, gives a `dkb.ini`
