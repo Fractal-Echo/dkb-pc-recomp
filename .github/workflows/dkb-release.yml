@@ -80,6 +80,16 @@ jobs:
           uv venv --python 3.12 .venv
           uv pip install --python .venv/bin/python -r tools/requirements-installer.txt
           .venv/bin/python -m installer --help
+      - name: Fetch uv and the .NET SDK into the package, as on SteamOS
+        run: |
+          # The runner's uv and .NET 10 come from setup-uv and setup-dotnet, outside /usr/bin, so with PATH cut to
+          # /usr/bin:/bin the check sees what a Steam Deck sees and setup.sh's fetch_tools downloads both.
+          cd build/release/DKB-Setup-*-linux
+          PATH=/usr/bin:/bin ./setup.sh --fetch-tools
+          ./build/tools/dotnet/dotnet --list-sdks | grep -q '^10\.'
+          if [ -x build/tools/bin/uv ]; then ./build/tools/bin/uv --version; fi
+          PATH=/usr/bin:/bin ./setup.sh --check
+          rm -rf build/tools
       - uses: actions/upload-artifact@v4
         with:
           name: DKB-Setup-linux
