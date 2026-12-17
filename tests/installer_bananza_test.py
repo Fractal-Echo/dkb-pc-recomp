@@ -987,7 +987,7 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
         self.assertTrue(b.statefile.load(self.dest, b.STATE)['steps']['dkb_verify']['selftest'])
         self.assertIn('output_res = 1920x1080', (self.dest / 'dkb.ini').read_text())
         workspace = next(self.temp.glob('dkb-*'))
-        self.assertFalse((workspace / 'build').exists())
+        self.assertFalse((workspace / 'build' / 'wide-overlays').exists())
 
     def test_failed_wide_generation_retries_with_unchanged_inputs(self):
         def fail(ctx, step, command):
@@ -1386,7 +1386,7 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
         self.assertEqual((self.dest/'profile/save.bin').read_bytes(), b'synthetic user save')
 
     def test_success_retains_generated_code_and_objects(self):
-        self.update_fixture()   # only the update keeps generated code and objects
+        self.update_fixture()
         self.assertEqual(self.run_install()[0], 0)
         workspace = next(self.temp.glob('dkb-*'))
         self.assertTrue((workspace/'gen/main/main_0000.c').is_file())
@@ -1394,10 +1394,13 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
         self.assertFalse((workspace/'data').exists())
         self.assertFalse((workspace/'build/wide-overlays').exists())
 
-    def test_base_install_removes_generated_code_and_objects(self):
+    def test_base_install_retains_generated_code_and_objects(self):
+        # The next update relifts and recompiles only what changed (Cleanup.run)
         self.assertEqual(self.run_install()[0], 0)
         workspace = next(self.temp.glob('dkb-*'))
-        self.assertFalse((workspace/'gen').exists() or (workspace/'build').exists())
+        self.assertTrue((workspace/'gen/main/main_0000.c').is_file())
+        self.assertEqual((workspace/'build/obj/guest.o').read_bytes(), b'synthetic object')
+        self.assertFalse((workspace/'data').exists())
 
     def test_runtime_change_reuses_generated_code_and_assets(self):
         self.update_fixture()   # only the update keeps generated code and objects

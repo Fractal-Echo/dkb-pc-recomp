@@ -186,6 +186,8 @@ if DARWIN and not AR.is_file() and (HOMEBREW_LLVM / 'llvm-ar').is_file():
     AR = HOMEBREW_LLVM / 'llvm-ar'
 WINDRES = UCRT / 'windres.exe'   # runtime/dkb.rc: the manifest of dkb.exe
 TOOLCHAIN_BIN = None   # llvm-mingw bin directory, set by main() for --toolchain
+STAGED = False   # --stage-runtime: built from <out>/runtime-src (stage_runtime)
+SYSROOT = None   # --sysroot, resolved (Linux release): its files go into DKB_CC_ID
 DEPS = None            # the deps directory of an llvm-mingw build
 # tools/data/expected-<display version>.json for each build version name.
 DISPLAY_VERSIONS = {'v0': '1.0.0', 'v111': '1.1.1', 'v112': '1.1.2', 'v121': '1.2.1', 'v143': '1.4.3'}
@@ -284,6 +286,48 @@ def write_if_changed(path, text):
         return
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding='utf-8', newline='\n')   # Ninja and clang read UTF-8; paths may be non-ASCII
+
+
+def stage_runtime(src, dst):
+    """Mirror the runtime folder src into dst for --stage-runtime and return dst.
+
+    A file is written only when its bytes differ from the copy already there, and files src no longer has are removed.
+    An update unpacks a new release folder whose files all carry new times, so Ninja, which compares times, recompiled
+    every runtime object and every generated chunk (they include cpu.h and simd.h) after each update even when nothing
+    in them changed. Built from the mirror, an object is recompiled only when a file it reads changed."""
+    files = [f for f in sorted(src.rglob('*')) if f.is_file() and '__pycache__' not in f.parts]
+    seen = {f.relative_to(src) for f in files}
+    # Removals first, compared by exact name: a release that renames Foo.h to foo.h then drops Foo.h before writing
+    # foo.h, where the other order found foo.h already there on a case-insensitive disk and deleted the only copy.
+    removed = 0
+    for d in sorted(dst.rglob('*'), reverse=True) if dst.is_dir() else ():
+        if d.is_file() and d.relative_to(dst) not in seen:
+            d.unlink()
+            removed += 1
+    written = 0
+    for f in files:
+        d, data = dst / f.relative_to(src), f.read_bytes()
+        if d.is_file() and d.stat().st_size == len(data) and d.read_bytes() == data:
+            continue
+        d.parent.mkdir(parents=True, exist_ok=True)
+        tmp = d.with_name(d.name + '.stage')
+        tmp.write_bytes(data)
+        os.replace(tmp, d)
+        written += 1
+    print(f'build_game: runtime staged in {flag_path(dst)}: {written} of {len(seen)} files written, {removed} removed')
+    return dst
+
+
+def compiler_id(clang, sysroot=None):
+    """A short hash of the compiler binary, and of the sysroot's file names and sizes when there is one, put on every
+    compile command of a staged build (DKB_CC_ID). The staged build names the compiler by its path inside the release
+    folder and leaves the headers there out of the dependency files, so a new compiler or sysroot in a new release
+    changes the command lines and Ninja recompiles, while the same ones in another release folder do not."""
+    h = hashlib.sha256(clang.read_bytes())
+    if sysroot:
+        for f in sorted(p for p in sysroot.rglob('*') if p.is_file()):
+            h.update(f'{f.relative_to(sysroot).as_posix()} {f.stat().st_size}\n'.encode())
+    return h.hexdigest()[:16]
 
 
 def copy_romfs_patches(version, out):
@@ -415,6 +459,15 @@ def ninja_file(gen, out, mods, pool_depth, skip=(), prebuilt=False, runtime_lib=
     # A compiler cache (sccache) may front clang: every lift rewrites the generated chunks with the same contents, so
     # the cached objects save the compile step on the next build.
     cache = f'{cmd_arg(os.environ["SCCACHE"])} ' if os.environ.get('SCCACHE') else ''
+    # A staged build (--stage-runtime) whose compiler ships in the release folder, which is new at every update, names
+    # it by its path relative to that folder (Ninja runs there) and leaves the compiler's and sysroot's headers out of
+    # the dependency files (-MMD); DKB_CC_ID stands for them on the command line. A system compiler (the Linux source
+    # package, macOS, a checkout) keeps -MD: there the system headers (SDL3, Vulkan, VMA) change with the system.
+    shipped = STAGED and CLANG.resolve().is_relative_to(ROOT)
+    # os.fspath: Windows' CreateProcess finds a relative program path only with backslashes (llvm\bin\clang.exe)
+    cc_path = os.fspath(CLANG.resolve().relative_to(ROOT)) if shipped else CLANG.as_posix()
+    dep = '-MMD' if shipped else '-MD'
+    cc_id = f' -DDKB_CC_ID=0x{compiler_id(CLANG, SYSROOT)}' if STAGED else ''
     ldflags = list(LINK_FLAGS)
     if not WIN and not DARWIN:
         # -Xlinker passes the map flag as one argument (avoiding -Wl, comma splitting), and cmd_arg single-quotes it for /bin/sh.
@@ -423,9 +476,9 @@ def ninja_file(gen, out, mods, pool_depth, skip=(), prebuilt=False, runtime_lib=
         '# Written by tools/build_game.py; do not edit.',
         'ninja_required_version = 1.10',
         f'builddir = {ninja_path(out)}',
-        f'cc = {cache}{cmd_arg(CLANG.as_posix())}',
-        f'genflags = {" ".join(GEN_FLAGS)} {inc}',
-        f'rtflags = {" ".join(RT_FLAGS)} {rt_inc}',
+        f'cc = {cache}{cmd_arg(cc_path)}',
+        f'genflags = {" ".join(GEN_FLAGS)}{cc_id} {inc}',
+        f'rtflags = {" ".join(RT_FLAGS)}{cc_id} {rt_inc}',
         f'ldflags = {" ".join(ldflags)}',
         f'libs = {" ".join(libs)}',
         '',
@@ -433,13 +486,13 @@ def ninja_file(gen, out, mods, pool_depth, skip=(), prebuilt=False, runtime_lib=
         f'  depth = {pool_depth}',
         '',
         'rule cc_gen',
-        '  command = $cc $genflags -MD -MF $out.d -c $in -o $out',
+        f'  command = $cc $genflags {dep} -MF $out.d -c $in -o $out',
         '  deps = gcc',
         '  depfile = $out.d',
         '  description = CC $in',
         '',
         'rule cc_rt',
-        '  command = $cc $rtflags -MD -MF $out.d -c $in -o $out',
+        f'  command = $cc $rtflags {dep} -MF $out.d -c $in -o $out',
         '  deps = gcc',
         '  depfile = $out.d',
         '  description = CC $in',
@@ -472,7 +525,8 @@ def ninja_file(gen, out, mods, pool_depth, skip=(), prebuilt=False, runtime_lib=
         sources = [p for p in sources if p.name in INSTALL_SIDE] + [out / 'modules.c']
     else:
         sources += [out / 'modules.c']
-    # An install compiles the runtime from the release's folder (Bananza all of it, --full-build; TotK INSTALL_SIDE)
+    # An install compiles the runtime from the release's folder (Bananza all of it, --full-build; TotK INSTALL_SIDE).
+    # Bananza's setup passes --stage-runtime, which compiles from a copy compared by content and needs none of this.
     # into the objects an earlier install left, and ninja decides by file times. A release unpacked from a zip carries
     # the archive's times, written in UTC and read as local time without a zone, so sources made less than the zone's
     # offset after the last install look older than its objects: a changed romfs.c was not compiled again and the
@@ -859,6 +913,10 @@ def main():
     ap.add_argument('--runtime', type=Path, help='runtime source directory (default runtime)')
     ap.add_argument('--full-build', action='store_true',
                     help="compile the generated C even where build/<version>'s objects could be reused")
+    ap.add_argument('--stage-runtime', action='store_true',
+                    help='build from a copy of --runtime in <out>/runtime-src that changes only where the files do, and '
+                         'name the compiler by its file name (what setup passes: a release unpacked anew at every '
+                         'update otherwise recompiles everything)')
     ap.add_argument('--skip-runtime', default='',
                     help='comma-separated runtime/*.c names to leave out (the link needs another definition of what they '
                          'define)')
@@ -903,7 +961,7 @@ def main():
         expected = ROOT / 'tools' / 'data' / f'expected-v{DISPLAY_VERSIONS[args.version]}.json'
     expected_data = json.loads(Path(expected).read_text())
     hashes = expected_data['exefs_sha256']
-    global CLANG, AR, WINDRES, NINJA, TOOLCHAIN_BIN, DEPS
+    global CLANG, AR, WINDRES, NINJA, TOOLCHAIN_BIN, DEPS, SYSROOT
     if args.ninja:
         NINJA = args.ninja.resolve()
     elif not NINJA.is_file() and (ROOT / 'bin' / ('ninja' + ('.exe' if WIN else ''))).is_file():
@@ -941,6 +999,7 @@ def main():
         # Every compile and the link: the game then needs no newer glibc than the sysroot's (the Steam Runtime's)
         sysroot = [f'--target={"x86_64" if X86 else "aarch64"}-linux-gnu',
                    cmd_arg(f'--sysroot={flag_path(args.sysroot.resolve())}')]
+        SYSROOT = args.sysroot.resolve()
         GEN_FLAGS[:0] = sysroot
         RT_FLAGS[:0] = sysroot
         LINK_FLAGS[:0] = sysroot
@@ -979,8 +1038,13 @@ def main():
         romfs_index.write_placeholder(out)
         print(f'build_game: warning: no {paths["romfs"] / "index.json"}; {EXE} will have no RomFS', file=sys.stderr)
     copy_romfs_patches(args.version, out)
-    global RUNTIME
+    global RUNTIME, STAGED
     RUNTIME = (args.runtime or RUNTIME).resolve()
+    if args.stage_runtime and not args.make_runtime_lib:
+        mirror = stage_runtime(RUNTIME, out.resolve() / 'runtime-src')
+        if DEPS and DEPS.is_relative_to(RUNTIME):   # the release's runtime/deps: its headers come from the copy too
+            DEPS = mirror / DEPS.relative_to(RUNTIME)
+        RUNTIME, STAGED = mirror, True
     stale = stale_shaders(RUNTIME)
     if stale:
         sys.exit(f'{stale[0].src}: its SPIR-V header no longer matches; run python tools/build_shaders.py')
@@ -1009,7 +1073,8 @@ def main():
     if runtime_lib and not runtime_lib.is_file():
         sys.exit(f'{runtime_lib} not found: build it with --make-runtime-lib')
     text, objs, exe = ninja_file(gen, out, mods, jobs, skip, pairs is not None, runtime_lib,
-                                 args.make_runtime_lib, content_keys=bool(runtime_lib or args.full_build))
+                                 args.make_runtime_lib,
+                                 content_keys=bool(runtime_lib or args.full_build) and not STAGED)
     write_if_changed(out / 'build.ninja', text)
 
     env = dict(os.environ)

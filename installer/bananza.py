@@ -956,8 +956,8 @@ class Check(Step):
         need = ctx.info['romfs_size'] + (3 << 30) + (temp_need if same_disk else 0)
         ctx.reporter.emit('space', dest=str(ctx.dest), need=need, free=free, temp=str(ctx.temp),
                           temp_need=temp_need, temp_free=temp_free, same_disk=same_disk)
-        # Name the disk that is short: the temporary folder defaults to the setup folder (layout.temp), not the install
-        # folder, so a player who only moves the install folder to a roomier disk still fails on the setup's disk.
+        # Name the disk that is short: the temporary folder is beside the install folder unless --temp names another,
+        # which can be on another disk.
         gib = lambda n: round(n / (1 << 30), 1)
         if free < need:
             raise InstallError('dkb.space', path=str(ctx.dest), need=gib(need), free=gib(free))
@@ -1433,7 +1433,7 @@ class Compile(Step):
                 ctx.layout.tools / 'data' / f'expected-{game}.json', '--gen', ctx.temp / 'gen', '--out', out,
                 '--modules', 'main,sdk', '--exefs', ctx.dest / 'exefs', '--romfs', ctx.dest / 'romfs',
                 '--profile', ctx.dest / 'profile', '--runtime', ctx.layout.runtime, '--toolchain', ctx.layout.llvm,
-                '--ninja', ctx.layout.ninja, '--jobs', ctx.options.jobs, '--full-build']
+                '--ninja', ctx.layout.ninja, '--jobs', ctx.options.jobs, '--full-build', '--stage-runtime']
         lib = prebuilt_runtime(ctx.layout)
         if lib:
             args += ['--runtime-lib', lib]
@@ -1902,9 +1902,10 @@ class Cleanup(Step):
     id, always = 'cleanup', True
 
     def run(self, ctx):
-        # Update 458752 keeps generated C and objects so a second install does not relift or recompile.
-        keep = ctx.info['game'] != GAME
-        for name in ('data', 'build/wide-overlays', 'xlate', 'dotnet-home', 'nuget') if keep else ('data', 'gen', 'build', 'xlate', 'dotnet-home', 'nuget'):
+        # The generated C and the objects stay (about 1.2 GB): the next update relifts and recompiles only what changed
+        # (Lift writes unchanged chunks without touching them, build_game.py --stage-runtime compares the runtime by
+        # content), where deleting them made every update relift and recompile everything.
+        for name in ('data', 'build/wide-overlays', 'xlate', 'dotnet-home', 'nuget'):
             p = ctx.temp / name
             if p.exists():
                 owned_dir(ctx, p)
@@ -1932,8 +1933,12 @@ def write_owner(path, value):
 
 def nested_work(dest, temp, layout_temp):
     """True when the work folder goes inside dest: the AppImage's mount is read-only and its folder may sit on a
-    full disk, so with no --temp the install folder (on the player's chosen drive) holds it."""
-    return bool(os.environ.get('APPIMAGE')) and not temp and not layout_temp
+    full disk, so with no --temp the install folder (on the player's chosen drive) holds it. The same when dest's
+    parent exists but cannot be written, such as an install folder at the root of an SD card on a Steam Deck
+    (/run/media/deck/<card>, owned by root)."""
+    if temp or layout_temp:
+        return False
+    return bool(os.environ.get('APPIMAGE')) or (dest.parent.is_dir() and not os.access(dest.parent, os.W_OK))
 
 
 def fix_temp_env(temp):
