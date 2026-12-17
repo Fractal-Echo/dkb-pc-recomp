@@ -1,59 +1,36 @@
-DKB Recomp 0.7.0: a static recompilation of *Donkey Kong Bananza* (Switch 2) to a native Windows exe with a Vulkan renderer. It is still experimental (0.x). This release is about the picture and the frame rate: ambient occlusion, FXAA, Intel XeSS, high-resolution and far shadows, a draw distance setting, NVIDIA Reflex, a choice of DLSS model, DLSS on Linux, AMD's machine-learning frame generation on Linux, and the RomFS read straight from your `.nup` files.
+DKB Recomp 0.7.1: a static recompilation of *Donkey Kong Bananza* (Switch 2) to a native Windows exe with a Vulkan renderer. It is still experimental (0.x). This is a patch release on top of 0.7.0: a HUD that hides itself and comes back when a number changes, a trigger threshold, the add-on content as a folder, Italian in setup, and fixes for RecompLauncher, the Groove Layer, AMD on Linux, ultrawide ambient occlusion, macOS and the Steam Deck.
 
 **The packages hold no game data, and no release ever will.** You build the game on your own PC from your own dump of **1.0.0 or the 3.2.0 update**, given as a `.nup` or `.nx` file or as ExeFS and RomFS folders. Other updates are not supported.
 
-## What is new since 0.6.0
+## What is new since 0.7.0
 
-### Picture (F1 > Display, all off by default)
-- **Ambient occlusion** (`ao = medium|high`), adapted from Super Odyssey's GTAO: contact shadows in corners and under objects.
-- **FXAA** (`smaa = fxaa`): the cheapest anti-aliasing, one compute pass instead of SMAA's three.
-- **Intel XeSS** as an upscaler (`upscaler = xess`, Windows), with Intel's `libxess.dll` beside `dkb.exe`.
-- **Decoration draw distance** (`draw_distance`, 100 % by default): at 50 % the game draws about 45 % fewer objects a frame, for weak CPUs and GPUs.
-- **High-resolution shadows** (`shadow_high`, a 4096 shadow map) and **far shadows** (`shadow_far`, the sun's shadow reaches 700 m instead of 350).
-- **Minimal HUD** (`hud_minimal`, #704): the gold, chip, item, balloon and bottle counters slide out and stay out. The hearts stay. A HUD that comes back only when a number changes is still open in #704.
+### HUD and controls
+- **Dynamic HUD (#704, thanks @SixelAlexiS90)**: F1 > Display sets the counters, the objective and the hearts each to shown, hidden or dynamic. Dynamic hides an element and brings it back for a few seconds when its number changes.
+- **Trigger threshold (#743)**: `trigger_threshold` (F1 > Controls, 5 to 95 %, 50 as before) sets how far an analog trigger travels before it counts as ZL or ZR.
+- **The vibration sliders reach RenHDrum too (#747)**: strength and curve now scale the DualSense's HD haptics. The defaults leave them as they were.
+- **Keyboard prompts follow your key bindings (#739, thanks @donnerzeus).**
 
-### Upscalers and frame generation
-- **DLSS model** (`dlss_preset`, F1 > Display under DLSS, #727): Automatic, J, K, L or M. Automatic keeps K, and L in Ultra Performance.
-- **DLSS on update 3.2.0 at the default `dlss_mode = auto`** and at `ultra_performance`, where 0.6.0 fell back to the game's own upscaler.
-- **DLSS Super Resolution on Linux (#715, thanks @roverdrubber)**, through the proprietary NVIDIA driver's NGX; setup fetches the model after you accept NVIDIA's license.
-- **AMD FSR 4 machine-learning frame generation on Linux (#713, #714, thanks @roverdrubber)**: `frame_gen_by = fsr4` at 2x. Setup makes the shader pack from AMD's own DLL after you accept AMD's license; nothing of AMD's is in the release. Tested on RADV with an RX 7900 XTX. On Windows it stays a `dkb.ini` setting for developers.
-- **Cheaper DLSS before tonemapping (#703, thanks @Marjaperse)**, and its follow-ups across split submissions and for the texture LOD bias (#693, #694).
+### Picture
+- **Groove Layer flicker (#744, thanks @lawliet013)**: pre-tonemap DLSS takes the largest depth-tested scene target, so it no longer switches on and off at some render resolutions.
+- **Ambient occlusion on ultrawide (#759, thanks @cirnoice9)**: it takes the projection's scales from the camera's view-projection, so the wardrobe no longer shows ghost silhouettes at 21:9.
+- **Stray colours on RADV (#524 follow-up, thanks @roverdrubber)**: colour components a fragment shader never stores are not written, where RADV filled them with leftovers. Metal gets the same mask.
+- **`decoration_margin`** (#751): how far past the view's edges decoration is placed, a test setting for grass that pops in on fast turns.
 
-### Frame rate
-- **NVIDIA Reflex** (`reflex = 1`, or `2` with boost; F1 > Frame rate), through `VK_NV_low_latency2`: a C rewrite of Hookshot's.
-- **"Match monitor" frame rate limit** (`fps_limit = match`): the monitor's rate divided evenly to the ceiling, 72 fps on a 144 Hz monitor.
-- **59.94 Hz and 119.88 Hz monitors** no longer drop a frame every 17 s: the 60 Hz ticks follow the monitor's real rate when it is within 0.5 %.
-- **The real-time step ceiling stops at 240 fps** (#411): lifting it no longer runs Emerald Rush at an unbounded rate.
-
-### Sound, language and controls
-- **Music volume** (`music_volume`, F1 > Sound), on the game's own music submix.
-- **More game languages in F1 > Game (#677)**: English (UK), Français (Canada), Español (Latinoamérica), and Thai on 3.2.0.
-- **DualSense speaker volume (#729, thanks @Marjaperse)**: `renhdrum_speaker` (F1 > Controls), 0 mutes the controller speaker and keeps the haptics and adaptive triggers.
-- **RenHDrum detailed haptics on Linux (#699, thanks @EdiBOI25).**
-- **Map screen keys**: the 3D map has built-in mouse and wheel defaults on top of your `bind_map_` lines (#637).
-
-### Setup and loading
-- **The RomFS read straight from your `.nup` files (#545)**: tick "Use the RomFS where it is" and setup checks every file in place instead of writing the 9 GB `romfs.bin`.
-- **Linux setup**: an install path with a space no longer breaks the shader translator build (#702), and the lifter's `numpy` and Arch's `tk` are listed (#712).
-- **macOS setup** builds the shader translator with Apple's own clang and linker (#695).
-- **Intel GPUs: Quit game closes at once (#3)** instead of waiting up to minutes for a pipeline build.
-
-### Fixes
-- The boss name card keeps its width on ultrawide displays (#701, thanks @cirnoice9).
-- A shader program taken over mid-draw can no longer mix two programs' data (#700, thanks @roverdrubber), plus #696's review follow-ups.
-- macOS: the MoltenVK terrain stays in fewer render passes (#697) and builds again (#692), thanks @anthonyyya.
-- NVN 2 calls the game makes are all recorded or documented as harmless (#6 closed).
-
-### For testers (off by default)
-- `DKB_GPU_TIMESTAMPS=1`: GPU timestamps that follow the GPU busy time. `DKB_SPIRV_INLINE=1`: inlined shader helpers. `DKB_ZSTD_NATIVE=1`: the host's zstd for the game's `.zs` files. `DKB_TRACE=dirty`: the dirty-page census. RomFS slow-read lines now split the read from making the game's buffer writable (#706).
+### Setup and RecompLauncher
+- **RecompLauncher: Play starts the game again (#756)**: the Windows package now carries `DKB-Recomp.exe`, the program RecompLauncher prepares and plays with. Before, some installs started a build tool that closed at once with code 1.
+- **Add-on content as an extracted folder**: setup's `--dlc` and RecompLauncher's DLC row take a folder as well as a file.
+- **Italian in the setup window and the launcher (thanks alewe).**
+- **Steam Deck and SteamOS**: when only uv and the .NET 10 SDK are missing, the Linux package's `setup.sh` downloads them into its own folder, checks their published SHA-256 and goes on. No system packages are touched (`./setup.sh --check` still downloads nothing). The release workflow now tests this on a clean PATH.
+- **macOS**: the geometry fallback's batching is off by default on MoltenVK, where it crashed right after the first breakable terrain (#708, #769, thanks @HomeStarRunnerTron and @andot). The package also carries `vk_mem_alloc.h`, so setup downloads nothing for it.
+- **Bug reports**: the F1 bug report zip holds the current `dkb.log` again, launcher logs keep the crash details when they are cut (#741), and performance reports show the display settings and the frame limit (#740), thanks @donnerzeus.
 
 ## Issues fixed or answered
 
-#3 (Quit game on Intel), #6, #411, #545, #637, #677, #695, #702, #704 (the Minimal HUD; the dynamic one stays open), #706, #708, #709, #712, #727. (Checked on 12 Dec against the issues closed since v0.6.0.)
+#524 (RADV), #704, #708, #743, #744, #747, #751 (the test setting), #756, #759. The players who reported them are asked to check 0.7.1 before the issues close.
 
 ## Thanks
 
-roverdrubber (DLSS on Linux #715, AMD's ML frame generation #713 and #714, #696, #700), Marjaperse (DualSense speaker volume #729, the cheaper pre-tonemap scan #703, #693, #694), EdiBOI25 (RenHDrum on Linux, #699), anthonyyya (macOS, #692 and #697), cirnoice9 (the boss card on ultrawide, #701), joaqu1m (the game languages, #677), and the people whose logs found the bugs: Galcian79 (#702), maximalgamer-gif (#710, #712), andot and HomeStarRunnerTron (#695, #708), Zagrack (#3), NoireOvO (#411), mihkeh (#545), lautaroignacio (#450), slumlorddaddy (#709), Paulnou (#706), evanft (#727) and everyone who sent saves and recordings. Thank you.
+SixelAlexiS90 (#704, #743, #747, #751), donnerzeus (#739, #740, #741), roverdrubber (#745), lawliet013 (#744), cirnoice9 (#759, #757), HomeStarRunnerTron and andot (#708, #769), puppeteer666-cmyk (#756), alewe (the Italian setup), and everyone who sent logs, saves and recordings. Thank you.
 
 ## Download
 
@@ -76,13 +53,14 @@ roverdrubber (DLSS on Linux #715, AMD's ML frame generation #713 and #714, #696,
 ## Known issues
 
 - Crashes without a reproduction here yet: #126 (Lagoon to Hilltop tunnel), #642 and #573 (game objects freed while in use), #707. A save or an input recording (F1) helps most.
-- Stray particles (sparks, orange droplets) in some places on AMD (#524, #571), and a dark orange haze in one frozen-layer room on one laptop (#450).
+- Stray particles (sparks, orange droplets) in some places on AMD's Windows driver (#524, #571), and a dark orange haze in one frozen-layer room on one laptop (#450).
 - On CPUs with 4 to 6 threads, heavy scenes such as the Hilltop Layer stay around 50 to 56 fps on 4 threads, limited by the game's own code (#141). `draw_distance = 50` draws about 45 % fewer objects.
+- macOS runs well below full speed: Metal has no geometry stage and no 64-bit floats, so both are emulated (#769, #151).
 - DLSS with `scene_res = full` runs as DLAA at the full output size, which costs a lot of GPU time at 4K (#709); `scene_res = auto` is the fast setting.
 
 ## Reporting a bug
 
-Open an issue with the log (`logs/dkb.log`), the build line at its top (`dkb 0.7.0+<commit>`), your GPU and driver, and what you did before it failed. F1 > Menu > Save bug report packs the logs, `dkb.ini` and the last input recording into one zip. **Never share generated files, keys or screenshots that show game content.** Questions and chat: the [Discord server](https://discord.gg/kCkDsqu37y) (#help, #bugs, and #brasil in Portuguese).
+Open an issue with the log (`logs/dkb.log`), the build line at its top (`dkb 0.7.1+<commit>`), your GPU and driver, and what you did before it failed. F1 > Menu > Save bug report packs the logs, `dkb.ini` and the last input recording into one zip. **Never share generated files, keys or screenshots that show game content.** Questions and chat: the [Discord server](https://discord.gg/kCkDsqu37y) (#help, #bugs, and #brasil in Portuguese).
 
 ## Support the project
 
@@ -90,4 +68,4 @@ Tips go to [ko-fi.com/lucasblippng](https://ko-fi.com/lucasblippng) or [GitHub S
 
 Roadmap: #10.
 
-**Full Changelog**: https://github.com/Lucas-blip-png/dkb-pc-recomp/compare/v0.6.0...v0.7.0
+**Full Changelog**: https://github.com/Lucas-blip-png/dkb-pc-recomp/compare/v0.7.0...v0.7.1
