@@ -1,15 +1,40 @@
 #!/bin/sh
 # Setup for the DKB Recomp source package (Linux: setup.sh, macOS: setup.command; the same file under two names).
 #   --check            list the missing prerequisites with the command that installs them; exit 0 when all are present
+#   --fetch-tools      download uv and the .NET 10 SDK into build/tools (Linux x86-64), then exit
 #   anything else      create .venv with uv (Python 3.12), then run: python -m installer --game bananza "$@"
-# It never uses sudo and never installs a system package. The package lists are those of docs/building.md in the repository.
+# It never uses sudo and never installs a system package; when only uv and/or the .NET 10 SDK are missing on Linux
+# x86-64 it fetches them into build/tools of this folder (SteamOS has a read-only system). The package lists are those
+# of docs/building.md in the repository.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
 os=$(uname -s)
 missing=0
+other_missing=0   # something besides uv and the .NET SDK is missing, so fetching them would not be enough
+
+# Pinned tools for fetch_tools, with the hashes their publishers list:
+#   uv:     the .sha256 file next to the tarball on https://github.com/astral-sh/uv/releases/tag/$uv_version
+#   dotnet: the "hash" (SHA-512) of the linux-x64 SDK tarball in https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json
+uv_version=0.13.17
+uv_sha256=aed32e5d7f83da8d91dc5cd266791282eb2c4d0393ae825d26786d1cf72ac55c
+dotnet_sdk_version=10.0.405
+dotnet_sdk_sha512=04194d97c08e371b9a91fa0617ad23dc6b228d3f7c776201c01af1433d569f95f3f30c88c6617c3bbc70f54eb8b4c4333a8b02bdb3ec80fb684dce54e2a37da5
+
+# Tools already fetched into this folder come first, so check and the build find them.
+export PATH="$here/build/tools/bin:$here/build/tools/dotnet:$PATH"
+if [ -x "$here/build/tools/dotnet/dotnet" ]; then
+    export DOTNET_ROOT="$here/build/tools/dotnet"
+fi
 
 miss() {
+    echo "missing: $1"
+    missing=1
+    other_missing=1
+}
+
+# miss_tool: like miss, for uv and the .NET SDK, which fetch_tools can supply.
+miss_tool() {
     echo "missing: $1"
     missing=1
 }
@@ -64,14 +89,19 @@ check() {
     # the Metal back end (runtime/mtl_shader.m) links SPIRV-Cross on macOS
     if [ "$os" = Darwin ]; then have_header spirv_cross/spirv_cross_c.h || miss "spirv-cross"; fi
     if have dotnet; then
-        dotnet --list-sdks | grep -q '^10\.' || miss ".NET 10 SDK (dotnet is here, but no 10.x SDK)"
+        dotnet --list-sdks | grep -q '^10\.' || miss_tool ".NET 10 SDK (dotnet is here, but no 10.x SDK)"
     else
-        miss ".NET 10 SDK"
+        miss_tool ".NET 10 SDK"
     fi
-    have uv || miss "uv"
+    have uv || miss_tool "uv"
     have git || miss "git"
     if [ "$missing" -ne 0 ]; then
         echo
+        # only uv and/or the .NET SDK: the setup fetches them, so the package hints (which SteamOS cannot follow) stay out
+        if can_fetch && [ "$other_missing" -eq 0 ]; then
+            echo "Only uv and/or the .NET 10 SDK are missing: the setup fetches them into build/tools in this folder."
+            return 1
+        fi
         echo "Install what is missing, for example:"
         if [ "$os" = Darwin ]; then
             echo "  brew install llvm ninja sdl3 molten-vk vulkan-headers vulkan-loader opus libvpx zstd spirv-tools spirv-cross dotnet uv git"
@@ -89,13 +119,70 @@ check() {
     echo "all prerequisites found"
 }
 
+# can_fetch: fetch_tools works on Linux x86-64 only.
+can_fetch() {
+    [ "$os" = Linux ] && [ "$(uname -m)" = x86_64 ]
+}
+
+# download URL FILE: curl, or wget when curl is missing.
+download() {
+    if have curl; then
+        curl -fL --retry 3 -o "$2" "$1"
+    elif have wget; then
+        wget -O "$2" "$1"
+    else
+        echo "neither curl nor wget is installed, so $1 cannot be downloaded"
+        return 1
+    fi
+}
+
+# verify_hash SUM FILE EXPECTED: the file's hash must equal the pinned one; a mismatch deletes the file.
+verify_hash() {
+    got=$("$1" "$2" | cut -d' ' -f1)
+    if [ "$got" != "$3" ]; then
+        rm -f "$2"
+        echo "the downloaded file does not match its published $1 checksum; it was deleted, and this tool is not installed"
+        return 1
+    fi
+}
+
+# fetch_tools: put uv and the .NET 10 SDK under build/tools when they are missing (no root, no system package).
+fetch_tools() {
+    dl="$here/build/tools/download"
+    mkdir -p "$dl" "$here/build/tools/bin"
+    if ! have uv; then
+        echo "Downloading uv $uv_version (about 20 MB) into build/tools/bin ..."
+        f="$dl/uv.tar.gz"
+        download "https://github.com/astral-sh/uv/releases/download/$uv_version/uv-x86_64-unknown-linux-gnu.tar.gz" "$f" || return 1
+        verify_hash sha256sum "$f" "$uv_sha256" || return 1
+        tar -xzf "$f" --strip-components=1 -C "$here/build/tools/bin" || return 1
+        rm -f "$f"
+    fi
+    if ! { have dotnet && dotnet --list-sdks | grep -q '^10\.'; }; then
+        echo "Downloading the .NET SDK $dotnet_sdk_version (about 200 MB) into build/tools/dotnet ..."
+        f="$dl/dotnet-sdk.tar.gz"
+        download "https://builds.dotnet.microsoft.com/dotnet/Sdk/$dotnet_sdk_version/dotnet-sdk-$dotnet_sdk_version-linux-x64.tar.gz" "$f" || return 1
+        verify_hash sha512sum "$f" "$dotnet_sdk_sha512" || return 1
+        mkdir -p "$here/build/tools/dotnet"
+        tar -xzf "$f" -C "$here/build/tools/dotnet" || return 1
+        rm -f "$f"
+        export DOTNET_ROOT="$here/build/tools/dotnet"
+    fi
+}
+
 case "${1:-}" in
 --check)
     check
     exit $?
     ;;
+--fetch-tools)
+    can_fetch || { echo "--fetch-tools works on Linux x86-64 only"; exit 1; }
+    fetch_tools || exit 1
+    exit 0
+    ;;
 "")
     echo "usage: $0 --check"
+    echo "       $0 --fetch-tools"
     echo "       $0 --nup FILE --dest DIR [installer options]"
     echo "       $0 --exefs DIR --romfs DIR --dest DIR [installer options]"
     echo "       $0 --source FILE_OR_DIR --dest DIR [installer options]"
@@ -106,7 +193,16 @@ case "${1:-}" in
     ;;
 esac
 
-check || exit 1
+if ! check; then
+    # only uv and/or the .NET SDK missing on Linux x86-64: fetch them and look again
+    if can_fetch && [ "$other_missing" -eq 0 ]; then
+        fetch_tools || exit 1
+        missing=0
+        check || exit 1
+    else
+        exit 1
+    fi
+fi
 cd "$here"
 if [ "${RECOMPLAUNCHER:-}" = 1 ]; then
     # RecompLauncher moves, backs up and removes the game as this folder, so nothing goes anywhere else: uv's Python

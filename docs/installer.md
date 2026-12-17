@@ -478,7 +478,10 @@ The flow: unzip (the executable bit is kept), run `./setup.sh --check` to list w
 Opus, libvpx, zstd, Vulkan headers, spirv-tools, .NET 10 SDK, uv, Git; Linux 6.7 or later, or macOS 14.4 or later on
 arm64) with the apt, dnf, pacman or brew command that installs it, then `./setup.sh --exefs DIR --romfs DIR --dest DIR`.
 Without `--check` the script creates `.venv` with uv (Python 3.12), installs `tools/requirements-installer.txt` and runs
-`python -m installer --game bananza` with the same arguments. It never uses sudo. The CI jobs run `--check` and
+`python -m installer --game bananza` with the same arguments. It never uses sudo. On Linux x86-64, when only uv and/or the .NET 10 SDK are missing (a Steam Deck on SteamOS, whose
+system is read-only), the script downloads pinned copies into `build/tools` of the package folder, checks them against
+the SHA-256 (uv) and SHA-512 (.NET) their publishers list, puts them first on `PATH`, and continues; `--fetch-tools`
+does only that, and `--check` never downloads. The CI jobs run `--check` and
 `python -m installer --help` inside the assembled folder; they never see game files. The folder has no `python/`, so the
 installer runs in its repository mode: system clang, ninja and libraries, temp folder `build/install-temp`. Status: on
 Linux the build from source is verified on AMD and NVIDIA; macOS boots to the mode select without the destructible

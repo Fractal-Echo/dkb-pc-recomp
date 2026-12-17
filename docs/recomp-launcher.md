@@ -43,7 +43,10 @@ Python, its cache and the dotnet and NuGet folders under `build/` in the package
 [installer.md](installer.md), "Bananza Linux and macOS packages".
 
 If a system package is missing, the step stops with exit code 1 before Python starts. Run `./setup.sh --check` in a
-terminal inside the package folder: it names what is missing and the command that installs it.
+terminal inside the package folder: it names what is missing and the command that installs it. On Linux x86-64, when
+only uv and/or the .NET 10 SDK are missing (a Steam Deck with SteamOS's read-only system, for one), the step downloads
+pinned, checksum-verified copies into `build/tools` in the package folder and carries on; `./setup.sh --fetch-tools`
+does just that.
 
 ## Where the output and logs are
 
