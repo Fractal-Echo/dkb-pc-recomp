@@ -41,8 +41,8 @@ from . import ini
 from . import layout as layouts
 from . import update
 from .runner import InstallError
-from .guilogic import (DKB_STEP_ORDER, NUP_SEP, DONE, FAILED, GAME_EXE, PENDING, RUNNING, SKIPPED, UI_LANGUAGES, Catalog, Form, Launcher, Model,
-                       Process, Settings, amount, default_dest, default_game_language, describe_event, install_state,
+from .guilogic import (DKB_STEP_ORDER, INI_KEYS, NUP_SEP, DONE, FAILED, GAME_EXE, PENDING, RUNNING, SKIPPED, UI_LANGUAGES, Catalog, Form, Launcher, Model,
+                       Process, Settings, amount, default_dest, default_game_language, describe_event, ini_changes, ini_values, install_state,
                        libraries_failed, next_check_ms, parse_line, play_command, play_env, previous_version, release_page,
                        run_precompile, should_ask, update_status, warm_command, windows_ui_language, _run_precompile_proc)
 
@@ -195,7 +195,7 @@ class App:
         self.run_args = run_args or {}   # extra CLI options for tests: temp, verify
         self.log_entries = []            # events and raw lines of the run, rendered by render_log
         self.bound = []                  # (widget, option, id, params) retranslated on a language switch
-        self.vars = {n: tk.StringVar() for n in ('base', 'update', 'keys', 'nup', 'exefs', 'romfs', 'package', 'dest')}
+        self.vars = {n: tk.StringVar() for n in ('base', 'update', 'keys', 'nup', 'exefs', 'romfs', 'package', 'dlc', 'dest')}
         self.vars['lang'] = tk.StringVar()
         self.fsr4_var = tk.BooleanVar(value=False)   # Bananza: AMD FSR 4 wanted
         self.fsr4_accepted = False                   # the license of fsr4.TAG was accepted in this window
@@ -260,7 +260,7 @@ class App:
                        'precompile': self.build_precompile()}
         if launcher:
             self.run_args.setdefault('temp', launcher.temp)
-            self.frames.update(home=self.build_home(), update=self.build_update())
+            self.frames.update(home=self.build_home(), update=self.build_update(), settings=self.build_settings())
         self.vars['lang'].set(self.lang_label(self.lang_code))
         self.vars['dest'].trace_add('write', lambda *_: self.refresh_form())
         if launcher:
@@ -400,7 +400,7 @@ class App:
                 ('keys', 'ui.keys', 'ui.pick_keys'))
         if self.game == 'bananza':
             rows = (('nup', 'dkb.ui.nup', 'dkb.ui.pick_nup'), ('exefs', 'dkb.ui.exefs', 'dkb.ui.pick_exefs'),
-                    ('romfs', 'dkb.ui.romfs', 'dkb.ui.pick_romfs'), ('package', 'dkb.ui.package', 'dkb.ui.pick_package'))
+                    ('romfs', 'dkb.ui.romfs', 'dkb.ui.pick_romfs'), ('package', 'dkb.ui.package', 'dkb.ui.pick_package'), ('dlc', 'dkb.ui.dlc', 'dkb.ui.pick_dlc'))
         self.form_rows = {}
         for i, (name, label_id, pick_id) in enumerate(rows):
             lab = self.label(grid, label_id)
@@ -525,6 +525,9 @@ class App:
         self.play_button = self.button(bar, 'ui.play', lambda: self.play(self.settings.dest), style='Accent.TButton')
         self.play_button.pack(side='right')
         self.button(bar, 'ui.open_folder', lambda: self.open_path(self.settings.dest)).pack(side='right', padx=(0, 8))
+        self.settings_button = self.button(bar, 'dkb.set.button', self.show_settings)
+        if self.game == 'bananza':   # the Settings page edits dkb.ini
+            self.settings_button.pack(side='right', padx=(0, 8))
         self.button(bar, 'ui.setup_again', lambda: self.show('form')).pack(side='left')
         self.home_title = ttk.Label(f, style='Title.TLabel', wraplength=620, justify='left')
         self.home_title.pack(anchor='w')
@@ -553,6 +556,72 @@ class App:
         self.update_button = ttk.Button(row, command=self.start_update, style='Accent.TButton')
         self.go_back_button = ttk.Button(row, command=self.go_back)
         return f
+
+    def build_settings(self):
+        """The Settings page: the INI_KEYS of <install folder>/dkb.ini, each with its current value and a hint."""
+        f = ttk.Frame(self.body)
+        bar = ttk.Frame(f)
+        bar.pack(side='bottom', fill='x', pady=(12, 0))
+        self.button(bar, 'dkb.set.save', self.save_settings, style='Accent.TButton').pack(side='right')
+        self.button(bar, 'dkb.set.open_ini', self.open_ini).pack(side='right', padx=(0, 8))
+        self.button(bar, 'ui.back', self.show_home).pack(side='left')
+        self.label(f, 'dkb.set.title', style='Title.TLabel').pack(anchor='w')
+        self.label(f, 'dkb.set.intro', wraplength=620, justify='left').pack(anchor='w', pady=(4, 8))
+        grid = ttk.Frame(f)
+        grid.pack(fill='x')
+        grid.columnconfigure(2, weight=1)
+        self.ini_vars, self.ini_old = {}, {}
+        for i, (key, _section, _default, choices, editable) in enumerate(INI_KEYS):
+            self.ini_vars[key] = tk.StringVar()
+            self.label(grid, 'dkb.set.label.' + key).grid(row=i, column=0, sticky='w', pady=2, padx=(0, 10))
+            ttk.Combobox(grid, textvariable=self.ini_vars[key], values=choices, width=14,
+                         state='normal' if editable else 'readonly').grid(row=i, column=1, sticky='w', pady=2)
+            hint = ttk.Label(grid, foreground=MUTED, wraplength=380, justify='left')
+            self.bind_text(hint, 'text', 'dkb.set.hint.' + key)
+            hint.grid(row=i, column=2, sticky='w', padx=(10, 0))
+            ttk.Label(grid, text='dkb.ini: ' + key, foreground=MUTED, font=(self.ui_font, 8)).grid(
+                row=i, column=3, sticky='w', padx=(10, 0))
+        self.settings_note = ttk.Label(f, wraplength=620, justify='left')
+        self.settings_note.pack(anchor='w', pady=(8, 0))
+        return f
+
+    def ini_text(self):
+        """The install folder's dkb.ini text, or the release's example when there is none yet."""
+        path = Path(self.settings.dest) / 'dkb.ini'
+        example = self.layout.ini_example
+        source = path if path.is_file() else example
+        return source.read_text(encoding='utf-8-sig') if source and source.is_file() else ''
+
+    def show_settings(self):
+        if self.process or self.update_running:
+            return
+        self.ini_old = ini_values(self.ini_text())
+        for key, value in self.ini_old.items():
+            self.ini_vars[key].set(value)
+        self.settings_note.configure(text='')
+        self.show('settings')
+
+    def save_settings(self):
+        path = Path(self.settings.dest) / 'dkb.ini'
+        new = {key: var.get() for key, var in self.ini_vars.items()}
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            ini.write(path.parent, None, self.layout.ini_example, 'dkb.ini', fallback='totk.ini',
+                      change=lambda text: ini_changes(text, self.ini_old, new))
+        except OSError as error:
+            self.settings_note.configure(text=self.cat('dkb.set.failed', path=path, detail=error))
+            return
+        self.ini_old = ini_values(self.ini_text())
+        self.settings_note.configure(text=self.cat('dkb.set.saved', path=path))
+
+    def open_ini(self):
+        path = Path(self.settings.dest) / 'dkb.ini'
+        if path.is_file():
+            if os.name == 'nt':
+                os.startfile(path)
+            else:
+                subprocess.Popen(['xdg-open', str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                 start_new_session=True)
 
     def build_update(self):
         f = ttk.Frame(self.body)
@@ -722,6 +791,7 @@ class App:
         self.refresh_amiibo()
         self.home_tools.configure(text=self.cat('ui.home_tools', version=self.layout.release, base=self.launcher.base))
         self.play_button.state(['!disabled' if state == 'ready' else 'disabled'])
+        self.settings_button.state(['disabled' if self.process or self.update_running else '!disabled'])
         id, params = self.update_line
         self.update_text.configure(text=self.cat(id, **params))
         notes = (self.offer.notes or '').strip() if self.offer and self.offer.direction > 0 else ''
@@ -1085,7 +1155,7 @@ class App:
     def form(self):
         return Form(base=self.vars['base'].get(), update=self.vars['update'].get(), keys=self.vars['keys'].get(),
                     lang=self.selected_lang(), dest=self.vars['dest'].get(), game=self.game,
-                    exefs=self.vars['exefs'].get(), romfs=self.vars['romfs'].get(), package=self.vars['package'].get(),
+                    exefs=self.vars['exefs'].get(), romfs=self.vars['romfs'].get(), package=self.vars['package'].get(), dlc=self.vars['dlc'].get(),
                     nup=self.vars['nup'].get(), fsr4=self.fsr4_choice(), fsr4fi=self.fsr4fi_choice(),
                     dlss=self.dlss_choice(), renhdrum=self.renhdrum_choice(),
                     wide_layouts=self.wide_layouts_var.get(), romfs_in_place=self.in_place_var.get())

@@ -212,6 +212,11 @@ What the player does:
    picks the `.nup` or the ExeFS and RomFS folders, as with the zip, and the setup builds the game.
 4. From then on the launcher opens on its home screen: Play (starts `dkb.exe` from the install folder and closes the
    launcher), Open folder, Install or rebuild (the form), and the release check.
+   Settings (Bananza) edits the common `dkb.ini` keys of the install folder (window mode, resolutions, upscaler, aspect,
+   frame rate limit, volume, rumble, trigger threshold) before the game starts: it shows the current value of each,
+   writes only the keys the player changed, and has a button that opens `dkb.ini` for the rest. It is off while a setup
+   or an update runs. The setup form has an optional "DLC folder" row (an extracted add-on content folder, passed as
+   `--dlc`).
 
 Everything the launcher keeps is in `DKB-Recomp` beside it (`installer/update.py` describes each file):
 

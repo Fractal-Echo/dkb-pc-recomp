@@ -139,6 +139,7 @@ class Form:
     exefs: str = ''
     romfs: str = ''
     package: str = ''
+    dlc: str = ''   # Bananza: --dlc, an extracted add-on content folder (optional)
     nup: str = ''
     romfs_in_place: bool = False   # Bananza: --romfs-in-place, the game reads the RomFS folder where it is
     dlss: str = ''   # Bananza: the same for NVIDIA DLSS
@@ -185,6 +186,8 @@ class Form:
                     found.append('dkb.need_' + name)
             if self.package.strip() and not Path(self.package.strip()).is_dir():
                 found.append('dkb.need_package')
+            if self.dlc.strip() and not Path(self.dlc.strip()).is_dir():
+                found.append('dkb.need_dlc')
             return found
         if not update:
             for name in ('base', 'update', 'keys'):
@@ -209,7 +212,7 @@ class Form:
         if self.game == 'bananza':
             cmd += ['--game', 'bananza']
             fields = (*(('--nup', f) for f in self.nup_files()), ('--exefs', self.exefs), ('--romfs', self.romfs), ('--package', self.package),
-                      ('--lang', self.lang), ('--dest', self.dest))
+                      ('--dlc', self.dlc), ('--lang', self.lang), ('--dest', self.dest))
         for flag, value in fields:
             if value.strip():
                 cmd += [flag, value.strip()]
@@ -240,6 +243,39 @@ class Form:
                 if value is not None:
                     cmd += ['--' + flag.replace('_', '-'), str(value)]
         return cmd
+
+
+# ---- dkb.ini settings of the launcher's Settings page ----------------------------------------------------------
+
+# (key, section, default, choices, editable): the keys dkb.ini.example documents under these sections, with its default
+# and the values it lists. A fixed choice is a readonly list; an editable one offers common values and takes others.
+INI_KEYS = (
+    ('window_mode', 'display', 'windowed', ('windowed', 'borderless', 'fullscreen'), False),
+    ('output_res', 'display', '1920x1080', ('1280x720', '1920x1080', '2560x1440', '3840x2160'), True),
+    ('scene_res', 'display', 'auto', ('auto', 'full', '1.5', '2.0', '3.0'), True),
+    ('upscaler', 'display', 'fsr', ('fsr', 'bilinear', 'dlss', 'fsr3', 'fsr4'), False),
+    ('aspect', 'display', 'fit', ('fit', 'stretch'), False),
+    ('fps_limit', 'frame rate', '60', ('30', '40', '45', '60', '90', '120', '144', 'display', 'unlimited'), True),
+    ('volume', 'audio', '100', ('0', '25', '50', '75', '100'), True),
+    ('rumble', 'input', '1', ('0', '1'), False),
+    ('rumble_strength', 'input', '130', ('0', '50', '100', '130', '200', '300'), True),
+    ('trigger_threshold', 'input', '50', ('5', '25', '50', '75', '95'), True),
+)
+
+
+def ini_values(text):
+    """The value of each INI_KEYS key: the active line of dkb.ini's text (ini.get_value), else the example's default."""
+    return {key: ini.get_value(text, key) or default for key, _s, default, _c, _e in INI_KEYS}
+
+
+def ini_changes(text, old, new):
+    """text with the keys whose value differs between old and new written (ini.set_value); the others stay as they
+    are, commented or not. An emptied value counts as unchanged."""
+    for key, section, _d, _c, _e in INI_KEYS:
+        value = new.get(key, '').strip()
+        if value and value != old.get(key):
+            text = ini.set_value(text, key, value, section)
+    return text
 
 
 # ---- the launcher ------------------------------------------------------------------------------------------------
