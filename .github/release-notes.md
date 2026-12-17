@@ -1,42 +1,38 @@
-DKB Recomp 0.7.1: a static recompilation of *Donkey Kong Bananza* (Switch 2) to a native Windows exe with a Vulkan renderer. It is still experimental (0.x). This is a patch release on top of 0.7.0: a HUD that hides itself and comes back when a number changes, a trigger threshold, the add-on content as a folder, Italian in setup, and fixes for RecompLauncher, the Groove Layer, AMD on Linux, ultrawide ambient occlusion, macOS and the Steam Deck.
+DKB Recomp 0.7.2: a static recompilation of *Donkey Kong Bananza* (Switch 2) to a native Windows exe with a Vulkan renderer. It is still experimental (0.x). This is a patch release on top of 0.7.1, about the launcher: updates that recompile only what changed, a launcher that asks before each update, a Settings page before the game starts, the DLC folder in the setup window, and the settings menu in Italian.
 
 **The packages hold no game data, and no release ever will.** You build the game on your own PC from your own dump of **1.0.0 or the 3.2.0 update**, given as a `.nup` or `.nx` file or as ExeFS and RomFS folders. Other updates are not supported.
 
-## What is new since 0.7.0
+## What is new since 0.7.1
 
-### HUD and controls
-- **Dynamic HUD (#704, thanks @SixelAlexiS90)**: F1 > Display sets the counters, the objective and the hearts each to shown, hidden or dynamic. Dynamic hides an element and brings it back for a few seconds when its number changes.
-- **Trigger threshold (#743)**: `trigger_threshold` (F1 > Controls, 5 to 95 %, 50 as before) sets how far an analog trigger travels before it counts as ZL or ZR.
-- **The vibration sliders reach RenHDrum too (#747)**: strength and curve now scale the DualSense's HD haptics. The defaults leave them as they were.
-- **Keyboard prompts follow your key bindings (#739, thanks @donnerzeus).**
+### Updates in about a minute instead of ten
+- **An update recompiles only what changed.** Until now every update relifted the game and recompiled all 431 objects: on a Ryzen 7 5700X (6 jobs, the default) going from 0.7.1 to the next version took 682 s, 487 of them compiling. The setup now keeps its work folder (`.dkb-setup`, about 1.2 GB) beside the install folder instead of inside each new release folder, keeps the generated C and objects after the install, and compiles from a copy of the runtime that changes only where the files do. On the same PC an update with one runtime file changed took **58 s** (0.8 s of compiling), one with no code change **52 s**. This works the same through RecompLauncher.
+- **The update to 0.7.2 itself still builds everything once**, because the work folder moves. The updates after it are the quick ones.
+- The finish screen's *Delete build files* and `--clean` still free the 1.2 GB if you need the space; the next update then builds everything again.
 
-### Picture
-- **Groove Layer flicker (#744, thanks @lawliet013)**: pre-tonemap DLSS takes the largest depth-tested scene target, so it no longer switches on and off at some render resolutions.
-- **Ambient occlusion on ultrawide (#759, thanks @cirnoice9)**: it takes the projection's scales from the camera's view-projection, so the wardrobe no longer shows ghost silhouettes at 21:9.
-- **Stray colours on RADV (#524 follow-up, thanks @roverdrubber)**: colour components a fragment shader never stores are not written, where RADV filled them with leftovers. Metal gets the same mask.
-- **`decoration_margin`** (#751): how far past the view's edges decoration is placed, a test setting for grass that pops in on fast turns.
+### The launcher (`DKB-Launcher.exe`)
+- **It asks about each new release (thanks @belezuera, #778)**: it checks when it opens, again every 6 hours while it stays open, and every 15 minutes when it is offline, then asks: *Update now*, *Later* or *Skip this version*. A skipped version stays skipped; a newer one asks again.
+- **Settings before the game starts (#778)**: a Settings page on the home screen for the window mode, output and 3D scene resolution, upscaler, picture shape, frame rate limit, volume, vibration and trigger threshold. It writes the same `dkb.ini` the in-game F1 menu uses, only the rows you change, and *Open dkb.ini* opens the file for everything else.
+- **The DLC folder in the setup window**: the setup form has an optional *DLC folder* row for an extracted add-on content folder (before, only the command line's `--dlc` and RecompLauncher took it).
 
-### Setup and RecompLauncher
-- **RecompLauncher: Play starts the game again (#756)**: the Windows package now carries `DKB-Recomp.exe`, the program RecompLauncher prepares and plays with. Before, some installs started a build tool that closed at once with code 1.
-- **Add-on content as an extracted folder**: setup's `--dlc` and RecompLauncher's DLC row take a folder as well as a file.
-- **Italian in the setup window and the launcher (thanks alewe).**
-- **Steam Deck and SteamOS**: when only uv and the .NET 10 SDK are missing, the Linux package's `setup.sh` downloads them into its own folder, checks their published SHA-256 and goes on. No system packages are touched (`./setup.sh --check` still downloads nothing). The release workflow now tests this on a clean PATH.
-- **macOS**: the geometry fallback's batching is off by default on MoltenVK, where it crashed right after the first breakable terrain (#708, #769, thanks @HomeStarRunnerTron and @andot). The package also carries `vk_mem_alloc.h`, so setup downloads nothing for it.
-- **Bug reports**: the F1 bug report zip holds the current `dkb.log` again, launcher logs keep the crash details when they are cut (#741), and performance reports show the display settings and the frame limit (#740), thanks @donnerzeus.
+### Menu and logs
+- **The settings menu and the overlay speak Italian (thanks alewe).**
+- **Audio (#762, thanks @icaromiguelxbox-art)**: the log says when the audio output moves to another device (a DualSense on USB that reconnects can become Windows' default output, and the sound goes to the controller), and when the output device stops asking for audio and starts again.
+- **AMD GPU resets (#776, thanks @gagawawa)**: when AMD's Windows driver resets a hung GPU it returns `VK_ERROR_UNKNOWN`, and the log now gets the same report as a lost device: the GPU breadcrumbs that say which submission hung, and the video memory in use.
+- **`DKB_GS_EMULATE=1`** runs the macOS geometry fallback on a GPU that has a geometry stage, so it can be tested on Windows.
 
 ## Issues fixed or answered
 
-#524 (RADV), #704, #708, #743, #744, #747, #751 (the test setting), #756, #759. The players who reported them are asked to check 0.7.1 before the issues close.
+#762 (logging), #776 (logging), #778. Still waiting on players: #450, #769, #775, #776 (`fmz = 0`).
 
 ## Thanks
 
-SixelAlexiS90 (#704, #743, #747, #751), donnerzeus (#739, #740, #741), roverdrubber (#745), lawliet013 (#744), cirnoice9 (#759, #757), HomeStarRunnerTron and andot (#708, #769), puppeteer666-cmyk (#756), alewe (the Italian setup), and everyone who sent logs, saves and recordings. Thank you.
+belezuera (#778), alewe (the Italian menu), icaromiguelxbox-art (#762), gagawawa (#776), and everyone who sent logs, saves and recordings. Thank you.
 
 ## Download
 
 | Package | For | Status |
 |---|---|---|
-| `DKB-Launcher.exe` | Windows 10/11 x64 | The simplest way. Put it in a folder of its own and start it. It downloads the tools zip below, checks its SHA-256, builds the game from your dump and offers each later release with one click (docs/installer.md, "Launcher and updates"). |
+| `DKB-Launcher.exe` | Windows 10/11 x64 | The simplest way. Put it in a folder of its own and start it. It downloads the tools zip below, checks its SHA-256, builds the game from your dump, has a Settings page, and asks before each later release (docs/installer.md, "Launcher and updates"). |
 | `DKB-Setup-<version>-windows.zip` | Windows 10/11 x64 | Supported. Carries its own tools and the installer window: unpack, run `DKB-Setup.exe`, pick your dump. |
 | `dkb-release.txt` | the launcher | The version, file names, sizes and SHA-256 the launcher checks. |
 | `DKB-Setup-<version>-linux-x86_64.tar.gz` | Linux x86-64, kernel 6.7 or later | Preview. Source package with `setup.sh`. You install the system packages it lists (`./setup.sh --check`), then it runs the command-line installer. |
@@ -60,7 +56,7 @@ SixelAlexiS90 (#704, #743, #747, #751), donnerzeus (#739, #740, #741), roverdrub
 
 ## Reporting a bug
 
-Open an issue with the log (`logs/dkb.log`), the build line at its top (`dkb 0.7.1+<commit>`), your GPU and driver, and what you did before it failed. F1 > Menu > Save bug report packs the logs, `dkb.ini` and the last input recording into one zip. **Never share generated files, keys or screenshots that show game content.** Questions and chat: the [Discord server](https://discord.gg/kCkDsqu37y) (#help, #bugs, and #brasil in Portuguese).
+Open an issue with the log (`logs/dkb.log`), the build line at its top (`dkb 0.7.2+<commit>`), your GPU and driver, and what you did before it failed. F1 > Menu > Save bug report packs the logs, `dkb.ini` and the last input recording into one zip. **Never share generated files, keys or screenshots that show game content.** Questions and chat: the [Discord server](https://discord.gg/kCkDsqu37y) (#help, #bugs, and #brasil in Portuguese).
 
 ## Support the project
 
@@ -68,4 +64,4 @@ Tips go to [ko-fi.com/lucasblippng](https://ko-fi.com/lucasblippng) or [GitHub S
 
 Roadmap: #10.
 
-**Full Changelog**: https://github.com/Lucas-blip-png/dkb-pc-recomp/compare/v0.7.0...v0.7.1
+**Full Changelog**: https://github.com/Lucas-blip-png/dkb-pc-recomp/compare/v0.7.1...v0.7.2
