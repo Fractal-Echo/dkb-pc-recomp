@@ -356,7 +356,12 @@ static int ensure_init(void) {
     P.f_depth_clamp = f2.features.depthClamp;
     P.f_fill_non_solid = f2.features.fillModeNonSolid;
     P.f_dual_src = f2.features.dualSrcBlend;
-    P.f_geometry = f2.features.geometryShader;
+    // DKB_GS_EMULATE=1 (testers): treat the device as one without a geometry stage, so a Windows or Linux GPU runs the
+    // MoltenVK path (vk_exec_draw.c gs_fallback) and its bugs can be reproduced off a Mac (#769).
+    P.f_geometry = f2.features.geometryShader && !cfg_bool("DKB_GS_EMULATE");
+    if (f2.features.geometryShader && !P.f_geometry)
+        rt_log("vk_pipeline: DKB_GS_EMULATE=1: the geometry stage is treated as missing; draws that need one take the "
+               "MoltenVK fallback");
     P.f_vertex_stores = f2.features.vertexPipelineStoresAndAtomics;
     P.f_gs_point_size = f2.features.shaderTessellationAndGeometryPointSize;
     P.f_clip = f2.features.shaderClipDistance;
