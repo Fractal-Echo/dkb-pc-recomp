@@ -86,8 +86,8 @@
 # zstd_check = 0
 
 # Render fixes.
-# Wait for the game to finish rewriting level-of-detail data before the GPU reads it: stops objects flashing in the
-# wrong place and a flat far field for a frame.
+# TotK 1.2.1 only (no effect on Bananza): wait for the game to finish rewriting level-of-detail data before the GPU
+# reads it: stops objects flashing in the wrong place and a flat far field for a frame.
 # lod_guard = 1
 # Fill the driver-reserved constant bank c0 (storage sizes, dispatch size, point size, base instance) instead of zeros.
 # fix_c0 = 1
