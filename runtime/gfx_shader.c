@@ -2337,8 +2337,6 @@ static struct {
     int load_started;
 } X = {PLAT_MUTEX_INIT, PLAT_COND_INIT, PLAT_COND_INIT, PLAT_COND_INIT};
 
-static volatile int64_t n_async;
-
 // Caller holds X.lock.
 static XWait **wait_slot(const uint8_t key[32]) {
     XWait **w = &X.waits[key[0]];
@@ -2369,7 +2367,6 @@ static void job_finish(XJob *j, const GfxShader *s) {
     else if (e) e->failed = 1;
     plat_mutex_unlock(&X.lock);
     plat_cond_broadcast(&X.done);
-    if (s) plat_inc64(&n_async);
     free(j->control), free(j->code), free(j);
 }
 
@@ -2563,8 +2560,6 @@ const GfxShader *gfx_shader_await(int stage, const uint8_t *control, const uint8
     s = gfx_shader_get_async(stage, control, code, code_size, a, &pending);
     return pending ? NULL : s;
 }
-
-uint64_t gfx_shader_async_done(void) { return (uint64_t)n_async; }
 
 void gfx_shader_counts(uint64_t *keys, uint64_t *translated) { *keys = (uint64_t)n_keys, *translated = (uint64_t)n_xlated; }
 

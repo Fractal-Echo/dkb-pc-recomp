@@ -335,7 +335,6 @@ WEAK struct DrawCtx *vk_exec_draw_slice_ctx(int k) { return (void)k, NULL; }
 WEAK void vk_exec_draw_slices_end(int threads) { (void)threads; }
 WEAK int vk_exec_draw_inline_ok(const VkExec *ex) { return (void)ex, 1; }
 WEAK void vk_exec_draw_binds_dirty(VkExec *ex) { (void)ex; }
-WEAK int vk_exec_oq_counting(void) { return 0; }
 WEAK int vk_exec_oq_sliceable(void) { return 1; }
 WEAK int vk_exec_oq_begin_outside(VkExec *ex, VkQueryControlFlags *flags, int *open) { return (void)ex, (void)flags, *open = 0, 0; }
 WEAK void vk_exec_oq_pass_ended(VkExec *ex) { (void)ex; }

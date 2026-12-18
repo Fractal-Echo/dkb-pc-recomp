@@ -217,8 +217,6 @@ void vk_exec_par_twin_seen(struct VkExec *ex, uint32_t id);
 // (vk_texture.c hold_barrier), which lets every lock the slices take go first.
 int vk_exec_held_pending(void);
 void vk_exec_held_wait(void);
-// vk_exec_xfer.c: 1 while occlusion queries count draws (a sliced pass is not started then).
-int vk_exec_oq_counting(void);
 int vk_exec_oq_begin_outside(VkExec *ex, VkQueryControlFlags *flags, int *open);   // vk_exec_xfer.c, sliced passes
 int vk_exec_oq_sliceable(void);   // vk_exec_xfer.c: no query counting, or the device inherits queries
 void vk_exec_oq_pass_ended(VkExec *ex);

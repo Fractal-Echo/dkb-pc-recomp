@@ -114,8 +114,6 @@ void vk_objmv_merged(const struct VkExec *ex, const p_draw_idx *d, const uint64_
 // of prog reads, which the store needs from the next draw of that program on, and from mode 2 on which components of
 // each vertex input the stage vs reads and how many palette entries it loads (from its SPIR-V, vk_objmv.c spv_scan).
 void vk_objmv_note_info(const prog_t *prog, const VkPipeInfo *info, const GfxShader *vs);
-// The id the last vk_objmv_draw or vk_objmv_merged call gave (the last draw of a merged run), or VK_OBJMV_NONE.
-uint32_t vk_objmv_last(void);
 // A draw of the frame being replayed, by its id: 1 and *out. The pointers stay valid until the replay thread notes the
 // first draw of the next frame; any thread recording this frame's draws may call it for a draw already noted.
 int vk_objmv_get(uint32_t id, VkObjmvDraw *out);
