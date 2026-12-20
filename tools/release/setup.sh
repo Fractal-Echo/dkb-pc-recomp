@@ -72,7 +72,9 @@ check() {
     elif [ "$os" = Darwin ]; then
         [ "$(uname -m)" = arm64 ] || miss "Apple silicon (arm64); this is $(uname -m)"
         version_ge "$(sw_vers -productVersion)" 14.4 || miss "macOS 14.4 or later; this is $(sw_vers -productVersion)"
-        PATH="/opt/homebrew/opt/llvm/bin:$PATH"   # Homebrew's LLVM is keg-only
+        # A Finder or launcher start (RecompLauncher, setup.command) gets the GUI PATH, which has no Homebrew folders, so
+        # without these its ninja, spirv-as, dotnet and uv look missing while its headers are found. Homebrew's LLVM is keg-only.
+        PATH="/opt/homebrew/opt/llvm/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:$PATH"
     else
         miss "Linux or macOS; this is $os"
     fi
