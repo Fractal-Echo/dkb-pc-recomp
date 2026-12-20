@@ -446,6 +446,19 @@ def port_version():
     return version
 
 
+def ach_dir():
+    return RUNTIME / 'third_party' / 'rl_achievements'   # RUNTIME as --runtime set it
+
+
+def ach_flags_list():
+    """Recomp Achievements builds the way its sdk/CMakeLists.txt does: its own include folders and no Lua in rcheevos.
+    The flags for its sources only, shared with tools/ci/compile_gate.py."""
+    ach = ach_dir()
+    rc = ach / 'third_party' / 'rcheevos'
+    return ['-DRC_DISABLE_LUA'] + [f'-I{d}' for d in (ach / 'include', ach / 'third_party' / 'cjson', rc / 'include',
+                                                      rc / 'src')]
+
+
 def ninja_file(gen, out, mods, pool_depth, skip=(), prebuilt=False, runtime_lib=None, make_lib=False,
                content_keys=False):
     """build.ninja text, and the object lists per module. With prebuilt the generated objects already exist in
@@ -542,14 +555,10 @@ def ninja_file(gen, out, mods, pool_depth, skip=(), prebuilt=False, runtime_lib=
         for f in sorted(p for p in RUNTIME.rglob('*') if p.is_file()):
             h.update(f.relative_to(RUNTIME).as_posix().encode() + b'|' + f.read_bytes())
         digest = h.hexdigest()[:16]
-    ach = RUNTIME / 'third_party' / 'rl_achievements'
-    # Recomp Achievements builds the way its sdk/CMakeLists.txt does: its own include folders and no Lua in rcheevos.
-    ach_flags = (f' -DRC_DISABLE_LUA -I {cmd_path(ach / "include")} -I {cmd_path(ach / "third_party" / "cjson")}'
-                 f' -I {cmd_path(ach / "third_party" / "rcheevos" / "include")}'
-                 f' -I {cmd_path(ach / "third_party" / "rcheevos" / "src")}')
+    ach_flags = ''.join(f' {f}' if f.startswith('-D') else f' -I {cmd_path(f[2:])}' for f in ach_flags_list())
     for src in sources:
         o = runtime_object(out, src)
-        lib = ach_flags if src.is_relative_to(ach) else ''
+        lib = ach_flags if src.is_relative_to(ach_dir()) else ''
         if digest and src.suffix in ('.c', '.cpp', '.m') and src.is_relative_to(RUNTIME):
             lines.append(f'build {ninja_path(o)}: cc_rt {ninja_path(src)}')
             extra = f' -std=c++20 -I {cmd_path(RUNTIME / "third_party" / "eglantine")}' if src.suffix == '.cpp' else lib

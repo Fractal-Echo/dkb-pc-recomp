@@ -73,6 +73,8 @@ def main():
             if args.sysroot:
                 cmd += ['-I', str(args.sysroot / 'usr' / 'include' / 'c++' / '10'),
                         '-I', str(args.sysroot / 'usr' / 'include' / 'x86_64-linux-gnu' / 'c++' / '10')]
+        elif src.is_relative_to(build_game.ach_dir()):
+            cmd += build_game.ach_flags_list()
         elif src.suffix == '.m':   # the Metal back end's Objective-C uses ARC, as build_game.py compiles it
             cmd += ['-fobjc-arc']
         cmd += [str(src), '-o', str(obj)]
