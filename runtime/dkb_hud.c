@@ -9,8 +9,10 @@
 // game's In/Out animations write that byte only while they run, and the pane's children take its alpha (the panes
 // carry the influenced-alpha flag), so a write lasts until the game's own next In or Out. A value that differs from
 // the one written last is the game's; it becomes the element's base and the fade multiplies it, so the game's Out
-// (cutscenes, photo mode, hud_minimal) still wins. A hidden element gets alpha 1, not 0, over a base above 0: the
-// game's Out ends at 0 and its In at 255, so its last write never equals ours and the base follows it. Dynamic shows
+// (cutscenes, photo mode, hud_minimal) still wins. A hidden element gets alpha 0: 1 is not enough, since the HUD is
+// drawn with its alpha lifted (#704: 1 of 255 showed the hidden counters and objective at about 15%). The game's Out
+// ends at 0 too, so a 0 read back where we also wrote 0 counts as the game's when it was lowering the alpha in the last
+// tenth of a second (OUT_NS): its Out steps down a little every frame, and then its base becomes 0. Dynamic shows
 // an element for a few seconds after it changes, and when the HUD is built:
 //   counters and objective: their text (UTF-16 at the text box's +0xd8) differs from the last present's;
 //   hearts: the gauge's N_All moved (the Damage animation shakes it) or N_Shortage_00 is visible (low health).
@@ -32,6 +34,7 @@ enum { G_COUNTERS, G_OBJECTIVE, G_HEARTS, G_N };
 static const char *const g_cfg[G_N] = {"DKB_HUD_COUNTERS", "DKB_HUD_OBJECTIVE", "DKB_HUD_HEARTS"};
 static const uint64_t g_hold_ns[G_N] = {4000000000ull, 8000000000ull, 4000000000ull};
 #define FADE_NS 250000000ull
+#define OUT_NS 100000000ull   // the game lowered the alpha this recently: its Out is running
 
 typedef struct {
     const char *name, *text_name;   // pane under HudMain's N_All (or the hearts' N_Hp_00), its text box
@@ -39,7 +42,7 @@ typedef struct {
     uint64_t pane, vt, parent, text, watch;   // watch: the hearts' gauge N_All
     uint16_t last_text[24];
     float last_xy[2];
-    uint64_t changed_ns;
+    uint64_t changed_ns, out_ns;      // out_ns: the game last lowered the alpha (its Out)
     float fade;                       // 1 shown .. 0 hidden; below 0: start at the mode's target
     uint8_t base, wrote, touched;
 } Elem;
@@ -194,9 +197,13 @@ void dkb_hud_tick(void) {
         e->fade = want > e->fade ? (e->fade + step > want ? want : e->fade + step)
                                  : (e->fade - step < want ? want : e->fade - step);
         uint8_t a = LD8(e->pane + 0x59);
-        if (!e->touched || a != e->wrote) e->base = a;   // the game wrote it since: its In/Out is the base
+        if (!e->touched || a != e->wrote) {   // the game wrote it since: its In/Out is the base
+            if (e->touched && a < e->base) e->out_ns = now;
+            e->base = a;
+        } else if (!a && e->base && now - e->out_ns < OUT_NS) {
+            e->base = 0;   // the game's Out reached 0 where we also wrote 0
+        }
         uint8_t out = (uint8_t)(e->base * e->fade + 0.5f);
-        if (!out && e->base) out = 1;   // not 0: the game's Out ends at 0, which must read as the game's own write
         if (out != a) ST8(e->pane + 0x59, out);
         e->wrote = out, e->touched = 1;
         if (m == MODE_SHOWN && e->fade >= 1) e->touched = 0;   // back to the game's alpha, stop writing
