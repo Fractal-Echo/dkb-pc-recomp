@@ -1166,8 +1166,6 @@ static void diag_init(void) {
     }
 }
 
-int kern_core_diag_on(void) { return g_diag > 0; }
-
 // A tracked host call or SVC returned to depth 0 with a preempt request pending (host.h); on the thread itself.
 void kern_host_left(void *thread) {
     RtThread *t = thread;

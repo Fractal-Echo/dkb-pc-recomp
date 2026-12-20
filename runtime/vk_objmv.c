@@ -1463,8 +1463,6 @@ void vk_objmv_key(uint32_t id, uint64_t *ibuf, uint64_t *vs, uint64_t *fs) {
     *ibuf = r->ibuf, *vs = r->vs, *fs = r->fs;
 }
 
-uint32_t vk_objmv_last(void) { return last_id; }
-
 int vk_objmv_get(uint32_t id, VkObjmvDraw *out) {
     const Frame *f = &fr[fi];
     if (!vk_objmv_on || id >= f->nrec) return 0;
