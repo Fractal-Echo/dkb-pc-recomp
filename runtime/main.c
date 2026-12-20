@@ -2,7 +2,7 @@
 //
 //   dkb.exe [--exefs DIR] [--romfs DIR] [--profile DIR] <mode>
 //     --selftest        layout, dispatch table and host-function registry; needs no game files
-//     --probe-loader    load and relocate the modules, check them against the measured 1.2.1 values
+//     --probe-loader    load and relocate the modules, check them against the measured values (TotK; Bananza has none)
 //     --probe-kernel, --probe-ipc, --probe-ipc-lifetime, --probe-services, --probe-fs    host probes
 //     --probe-dpi       the process DPI awareness (per-monitor v2) and the primary monitor's size; no game files
 //     --probe-commit-later   memory.c's background commits of staged pools against a heap shrink (Windows, about

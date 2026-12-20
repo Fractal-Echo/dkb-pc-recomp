@@ -32,6 +32,9 @@ SIZES = [(1280, 720), (2560, 1440), (3440, 1440)]
 
 def static_pack(out):
     """A pack with a plan for each of SIZES, made by static.py; None (and why) when the tools are missing."""
+    if not fsr4fi_pack_test.rewrite_test.TOOLS:   # describe.describe builds the pack, and make_pack runs spirv-dis
+        print('fsr4fi plan: spirv-as, spirv-val or spirv-dis is not on PATH; the static pack was SKIPPED')
+        return None
     with tempfile.TemporaryDirectory() as t:
         t = Path(t)
         recs = [fx.pair(t, s, seed=3) for s in SIZES]

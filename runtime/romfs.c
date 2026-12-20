@@ -723,7 +723,6 @@ int romfs_xbox_prompts_active(void) { return xbox_prompts_active; }
 // next to the other overlays (the wide layouts replace Layout archives); when a mod already replaces one of their
 // Font archives, the prompts are skipped and the mod's file stays (ps_prompts_init).
 static int ps_prompts_active;
-int romfs_ps_prompts_active(void) { return ps_prompts_active; }
 static int prompt_layout = -1;
 int romfs_prompt_layout(void) { return prompt_layout; }
 static const char *prompt_style;

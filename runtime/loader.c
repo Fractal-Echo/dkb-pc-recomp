@@ -578,13 +578,16 @@ uint64_t ldr_plt_stub(const char *module, const char *name) {
 }
 
 // ---- --probe-loader
-// Expected values, measured on the 1.1.1, 1.2.1 and 1.4.3 modules; the 1.4.3 relocation totals match the ones
+// Expected values, measured on the TotK 1.1.1, 1.2.1 and 1.4.3 modules; the 1.4.3 relocation totals match the ones
 // MacNativeGames' port notes give for that version. 1.1.1 shares subsdk0 and sdk with 1.2.1 down to every count.
+// They exist only for TotK's three-module layout (main, subsdk0, sdk): Bananza has no subsdk0 and no measured values,
+// so its probe runs the checks that need none (constructors, segments, unresolved imports, overrides, the GOT).
 typedef struct {
     const char *name;
     uint64_t kinds[K_COUNT], total, sym_import, sym_own;
     uint32_t imports, to[MOD_COUNT], weak, init_off, init_array;
 } Expect;
+#if MOD_COUNT == 3
 static const Expect expect_121[] = {
     {"main", {508816, 1415, 32, 641}, 510904, 2088, 0, 675, {0, 16, 647}, 12, 0x30, 10673},
     {"subsdk0", {1623, 12820, 1030, 3924}, 19397, 6576, 11198, 667, {9, 0, 654}, 4, 0x30, 45},
@@ -601,6 +604,11 @@ static const Expect expect_143[] = {
     {"sdk", {15013, 10135, 1079, 7832}, 34059, 10, 19036, 8, {8, 0, 0}, 0, 0x400, 83},
 };
 #define expect (RT_V143 ? expect_143 : RT_V111 ? expect_111 : expect_121)
+#define N_EXPECT (int)(sizeof expect_121 / sizeof *expect_121)
+#else
+#define expect ((const Expect *)NULL)
+#define N_EXPECT 0
+#endif
 
 static int failures;
 #define CHECK(cond, ...) do { if (!(cond)) { failures++; printf("  FAIL: " __VA_ARGS__); putchar('\n'); } } while (0)
@@ -691,10 +699,11 @@ int probe_loader(void) {
     const RtConfig *cfg = rt_config();
     hostfn_add_override(PROBE_SYMBOL, probe_override);
     ldr_load(cfg->exefs);
-    if (nmods != (int)(sizeof expect_121 / sizeof *expect_121)) {
-        printf("probe-loader: FAILED (%d modules, expected 3)\n", nmods);
+    if (N_EXPECT && nmods != N_EXPECT) {
+        printf("probe-loader: FAILED (%d modules, expected %d)\n", nmods, N_EXPECT);
         return 1;
     }
+    if (!N_EXPECT) printf("no measured module values for this game: the per-module comparisons are skipped\n");
     printf("modules (exefs %s):\n", cfg->exefs);
     for (int i = 0; i < nmods; i++) {
         const Mod *m = &mods[i];
@@ -707,6 +716,7 @@ int probe_loader(void) {
                "%u\n", m->pub.name, (unsigned long long)m->pub.base, (unsigned long long)m->pub.size, m->init_off,
                (unsigned long long)(m->pub.init_array_size / 8), (unsigned long long)m->pub.init_array_size,
                m->imports, to, m->weak_unresolved);
+        if (!N_EXPECT) continue;
         CHECK(!strcmp(m->pub.name, expect[i].name), "module %d is %s", i, m->pub.name);
         CHECK(m->imports == expect[i].imports && m->weak_unresolved == expect[i].weak &&
               !memcmp(m->import_to, expect[i].to, sizeof m->import_to), "%s import table differs from section 0.1",
@@ -723,6 +733,7 @@ int probe_loader(void) {
                (unsigned long long)m->kinds[K_ABS64], (unsigned long long)m->kinds[K_GLOB_DAT],
                (unsigned long long)m->kinds[K_JUMP_SLOT], (unsigned long long)total,
                (unsigned long long)m->sym_import, (unsigned long long)m->sym_own);
+        if (!N_EXPECT) continue;
         CHECK(!memcmp(m->kinds, expect[i].kinds, sizeof m->kinds) && total == expect[i].total &&
               m->sym_import == expect[i].sym_import && m->sym_own == expect[i].sym_own,
               "%s relocations differ from section 0.2", m->pub.name);
