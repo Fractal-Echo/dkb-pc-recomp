@@ -1228,7 +1228,9 @@ static int64_t scan_written(uint64_t at, uint64_t end, uint64_t lo, uint64_t hi,
 // Larger host pages: the kernel reports and protects whole host pages, each reported here as its guest pages. A host
 // page the range covers only in part is peeked, never reset: its other guest pages may belong to another caller's
 // range (two pools sharing a 16 KiB page), whose written marks a reset here would take away. It is reported again
-// until a range that covers it whole resets it: an upload too many at worst, never a write missed.
+// until a range that covers it whole resets it: an upload too many at worst, never a write missed. A range that is not
+// host-page aligned (a pool not 16 KiB aligned) therefore re-uploads its written edge pages on every query until the
+// next write-protect of those pages: bandwidth only.
 uint64_t plat_mem_written(uint64_t addr, uint64_t n, uint64_t *pages, uint64_t max, int how) {
     if (!max || !n) return 0;
     if (ww_fd < 0) return UINT64_MAX;
@@ -1238,8 +1240,9 @@ uint64_t plat_mem_written(uint64_t addr, uint64_t n, uint64_t *pages, uint64_t m
     const uint64_t b1 = (end + hp - 1) & ~(hp - 1), b0 = end & ~(hp - 1);      // the tail's host page, the body's end
     int64_t got = 0;
     if (hp == PG) got = scan_written(addr, end, 0, UINT64_MAX, pages, max, 0, reset, fast);   // as it always was
-    else if (a1 >= b0)   // no whole host page inside: peeked only, unless the range is exactly its host pages
-        got = scan_written(a0, b1, addr, end, pages, max, 0, reset && a0 == addr && b1 == end, fast);
+    else if (a1 >= b0)   // no whole host page inside: peeked only. A range that were exactly its host pages would
+        // have a1 == addr and b0 == end, so a1 < b0 (n > 0): it always takes the body path below, which resets.
+        got = scan_written(a0, b1, addr, end, pages, max, 0, 0, fast);
     if (hp == PG || a1 >= b0) return got < 0 ? UINT64_MAX : (uint64_t)got;
     if (a0 < a1 && (got = scan_written(a0, a1, addr, a1, pages, max, (uint64_t)got, 0, fast)) < 0) return UINT64_MAX;
     if ((got = scan_written(a1, b0, a1, b0, pages, max, (uint64_t)got, reset, fast)) < 0) return UINT64_MAX;

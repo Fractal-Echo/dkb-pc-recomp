@@ -573,7 +573,8 @@ def used_sysroot_files(out, llvm, sysroot, rtlib_build):
         files.update(p for p in (sysroot / 'lib' / TRIPLE).glob(f'lib{name}.so*'))
     files.update(lib.glob('*crt*.o'))
     files.update((sysroot / 'lib64').glob('ld-linux*'))   # x86-64; AArch64's loader is in lib/
-    files.update((sysroot / 'lib').glob('ld-linux*'))
+    if ARM:   # the sniper SDK's lib/ also holds i386's ld-linux.so.2, which the x86-64 folder does not ship
+        files.update((sysroot / 'lib').glob('ld-linux*'))
     files.update((sysroot / 'lib' / TRIPLE).glob('ld-linux*'))
     files.update((sysroot / 'lib' / TRIPLE).glob('libgcc_s.so*'))
     gcc = next((sysroot / 'usr' / 'lib' / 'gcc' / TRIPLE).iterdir())

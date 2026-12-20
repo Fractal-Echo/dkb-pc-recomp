@@ -135,6 +135,9 @@ jobs:
     # The AppImage is built on the machine it is for (tools/make_release_linux.py follows the runner's architecture):
     # x86-64, and AArch64 on GitHub's arm64 runners.
     strategy:
+      # Until the aarch64 leg has a few green runs (it depends on archive.debian.org), its failure neither cancels the
+      # x86_64 leg nor fails the job that publish and the release wait on.
+      fail-fast: false
       matrix:
         include:
           - arch: x86_64
@@ -142,6 +145,7 @@ jobs:
           - arch: aarch64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.arch == 'aarch64' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
