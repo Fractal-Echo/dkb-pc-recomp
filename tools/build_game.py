@@ -372,7 +372,10 @@ def runtime_sources(skip=()):
     """Every runtime/*.c, *.cpp, *.m, platform/*.c, *.rc, the in-game menu (ui/*.cpp) and Dear ImGui of this OS except
     the names in skip, so a task adds a file without editing this script."""
     pats = ('*.c', '*.cpp', '*.m', 'platform/*.c', '*.rc', 'ui/*.cpp', 'third_party/imgui/*.cpp',
-            'third_party/imgui/backends/*.cpp', 'third_party/renhdrum/*.c')
+            'third_party/imgui/backends/*.cpp', 'third_party/renhdrum/*.c', 'third_party/rl_achievements/src/*.c',
+            'third_party/rl_achievements/third_party/cjson/*.c',
+            'third_party/rl_achievements/third_party/rcheevos/src/runtime/*.c',
+            'third_party/rl_achievements/third_party/rcheevos/src/util/*.c')
     found = sorted(p for pat in pats for p in RUNTIME.glob(pat) if p.name not in skip and not other_os(p.name))
     listing = RUNTIME / 'sources.txt'   # written by make_release.py: a release unpacked over an older one leaves
     if listing.exists():                # files the new release dropped, and compiling them breaks the link
@@ -539,11 +542,17 @@ def ninja_file(gen, out, mods, pool_depth, skip=(), prebuilt=False, runtime_lib=
         for f in sorted(p for p in RUNTIME.rglob('*') if p.is_file()):
             h.update(f.relative_to(RUNTIME).as_posix().encode() + b'|' + f.read_bytes())
         digest = h.hexdigest()[:16]
+    ach = RUNTIME / 'third_party' / 'rl_achievements'
+    # Recomp Achievements builds the way its sdk/CMakeLists.txt does: its own include folders and no Lua in rcheevos.
+    ach_flags = (f' -DRC_DISABLE_LUA -I {cmd_path(ach / "include")} -I {cmd_path(ach / "third_party" / "cjson")}'
+                 f' -I {cmd_path(ach / "third_party" / "rcheevos" / "include")}'
+                 f' -I {cmd_path(ach / "third_party" / "rcheevos" / "src")}')
     for src in sources:
         o = runtime_object(out, src)
+        lib = ach_flags if src.is_relative_to(ach) else ''
         if digest and src.suffix in ('.c', '.cpp', '.m') and src.is_relative_to(RUNTIME):
             lines.append(f'build {ninja_path(o)}: cc_rt {ninja_path(src)}')
-            extra = f' -std=c++20 -I {cmd_path(RUNTIME / "third_party" / "eglantine")}' if src.suffix == '.cpp' else ''
+            extra = f' -std=c++20 -I {cmd_path(RUNTIME / "third_party" / "eglantine")}' if src.suffix == '.cpp' else lib
             extra += ' -fobjc-arc' if src.suffix == '.m' else ''
             lines.append(f'  rtflags = $rtflags{extra} -DRT_TREE_DIGEST=0x{digest}')
             rt.append(o)
@@ -557,6 +566,8 @@ def ninja_file(gen, out, mods, pool_depth, skip=(), prebuilt=False, runtime_lib=
                 lines.append(f'  rtflags = $rtflags -std=c++20 -I {cmd_path(RUNTIME / "third_party" / "eglantine")}')
             elif src.suffix == '.m':   # the Metal back end's Objective-C uses ARC
                 lines.append('  rtflags = $rtflags -fobjc-arc')
+            elif lib:
+                lines.append(f'  rtflags = $rtflags{lib}')
         rt.append(o)
     objs['runtime'] = rt
     every = [o for v in objs.values() for o in v]

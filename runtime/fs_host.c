@@ -500,6 +500,8 @@ static uint32_t save_commit_locked(void) {
         return FS_R_INVALID_ARGUMENT;
     }
     ready_seq++;
+    // achievements read what this commit changed while the save it replaces still exists (base may be ready_root)
+    ach_save_commit(base, ready);
     if (*ready_root) remove_tree(ready_root);   // superseded: the working copy it was made from held all of it
     snprintf(ready_root, sizeof ready_root, "%s", ready);
     plat_xchg32(&save_dirty, 0);

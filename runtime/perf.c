@@ -570,6 +570,7 @@ void perf_present(uint64_t frame) {
     prof_render_tid = plat_thread_id();
     if (op_render != prof_render_tid && prof_render_tid != prof_replay_tid)
         op_render = prof_render_tid, plat_op_role(PLAT_OP_RENDER);
+    ach_frame();   // Recomp Achievements: messages from RecompLauncher (achievements.c)
     if (rt_trace & RT_TRACE_SCHED) kern_sched_report(frame);
     uint64_t now = kern_now_ns(), d = last ? now - last : 0;
     prof_sampler_frame(frame, now, last ? d : 0);

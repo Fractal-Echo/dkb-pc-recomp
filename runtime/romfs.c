@@ -1196,6 +1196,24 @@ uint32_t romfs_open(uint64_t *out, const char *path, int mode) {
     rt_fatal("RomFS file handle table full (%d)", NH);
 }
 
+// A whole file by its path below the RomFS root (StageData/...), read through the game's mount with its overlays; NULL
+// before the game mounted the RomFS or when the file is missing. The caller frees it.
+void *romfs_load(const char *rel, uint64_t *n) {
+    char path[600];
+    uint64_t h, got = 0;
+    int64_t size = 0;
+    plat_mutex_lock_shared(&lock);
+    int mounted = *mount_name != 0;
+    if (mounted) snprintf(path, sizeof path, "%s:/%s", mount_name, rel);
+    plat_mutex_unlock_shared(&lock);
+    if (!mounted || romfs_open(&h, path, FS_OPEN_READ)) return NULL;
+    void *b = romfs_size(&size, h) || size <= 0 ? NULL : malloc((size_t)size);
+    if (b && (romfs_read(&got, h, 0, b, (uint64_t)size) || got != (uint64_t)size)) free(b), b = NULL;
+    romfs_close(h);
+    if (b) *n = (uint64_t)size;
+    return b;
+}
+
 // The handle's index row (an added file's is empty: its bytes are all in its overlay), and where its bytes come from:
 // the overlay file, or the original's range of the image or of a .nup container. A zstd file of a .nup has no file:
 // *mem is its unpacked bytes, NULL when it is empty.

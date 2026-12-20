@@ -85,6 +85,13 @@ uint32_t kern_stall_count(void);       // kernel.c
 enum { PERF_LOCK_TEXTURE, PERF_LOCK_POOL, PERF_LOCK_MIRROR, PERF_LOCK_GEN, PERF_LOCK_N };
 void perf_lock_wait(int lock, uint64_t ns);
 void perf_present(uint64_t frame);
+// Recomp Achievements (achievements.c): ach_init before rt_boot, ach_frame every present, ach_event with the
+// event name an achievement of the dkb-pc-recomp list uses (earlier: a loaded save already had it).
+void ach_init(void);
+void ach_frame(void);
+void ach_event(const char *name, int earlier);
+void ach_save_commit(const char *old_root, const char *new_root);   // fs_host.c save_commit_locked
+int probe_achievements(void);   // --probe-achievements
 void perf_summary_flush(void);                  // prints the frame-time summary of the running period (exit); the 60 s lines come from perf_present
 void gfx_exit_log(void);                        // back end's lines for the exit summary (weak no-op in prof_win.c)
 int vk_backend_selftest(void);                  // replay write-back deduplication cases; failures (vk_backend.c)
