@@ -193,6 +193,9 @@ def main():
         print('FAIL: tools/fsr4fi/describe.py cannot be imported')
         print('fsr4fi describe: 1 failures')
         return 1
+    if not pack_test.rewrite_test.TOOLS:   # describe.describe builds the pack, and make_pack runs spirv-dis
+        print('fsr4fi describe: SKIPPED, spirv-as, spirv-val or spirv-dis is not on PATH')
+        return 77
 
     def refused(name, words, dll, recs):
         try:
