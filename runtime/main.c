@@ -656,6 +656,7 @@ static int selftest(void) {
     check_memory();
     CHECK(!vk_backend_selftest(), "the replay write-back deduplication");
     CHECK(!splash_selftest(), "the start-up screen's estimate, texts and test sequence");
+    CHECK(!ach_selftest(), "the achievement events of the layer progress");
 
     float used, total, proc;
     plat_mem_info(&used, &total, &proc);

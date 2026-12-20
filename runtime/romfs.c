@@ -1198,6 +1198,13 @@ uint32_t romfs_open(uint64_t *out, const char *path, int mode) {
 
 // A whole file by its path below the RomFS root (StageData/...), read through the game's mount with its overlays; NULL
 // before the game mounted the RomFS or when the file is missing. The caller frees it.
+int romfs_mounted(void) {
+    plat_mutex_lock_shared(&lock);
+    int mounted = *mount_name != 0;
+    plat_mutex_unlock_shared(&lock);
+    return mounted;
+}
+
 void *romfs_load(const char *rel, uint64_t *n) {
     char path[600];
     uint64_t h, got = 0;
