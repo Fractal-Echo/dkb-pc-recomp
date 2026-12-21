@@ -1,10 +1,10 @@
 #!/bin/sh
 # Setup for the DKB Recomp source package (Linux: setup.sh, macOS: setup.command; the same file under two names).
 #   --check            list the missing prerequisites with the command that installs them; exit 0 when all are present
-#   --fetch-tools      download uv and the .NET 10 SDK into build/tools (Linux x86-64), then exit
+#   --fetch-tools      download uv and the .NET 10 SDK into build/tools (Linux x86-64 or AArch64), then exit
 #   anything else      create .venv with uv (Python 3.12), then run: python -m installer --game bananza "$@"
 # It never uses sudo and never installs a system package; when only uv and/or the .NET 10 SDK are missing on Linux
-# x86-64 it fetches them into build/tools of this folder (SteamOS has a read-only system). The package lists are those
+# it fetches them into build/tools of this folder (SteamOS has a read-only system; Arch Linux ARM has no dotnet-sdk). The package lists are those
 # of docs/building.md in the repository.
 set -eu
 
@@ -15,11 +15,23 @@ other_missing=0   # something besides uv and the .NET SDK is missing, so fetchin
 
 # Pinned tools for fetch_tools, with the hashes their publishers list:
 #   uv:     the .sha256 file next to the tarball on https://github.com/astral-sh/uv/releases/tag/$uv_version
-#   dotnet: the "hash" (SHA-512) of the linux-x64 SDK tarball in https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json
+#   dotnet: the "hash" (SHA-512) of the linux-x64 / linux-arm64 SDK tarball in https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json
 uv_version=0.13.17
-uv_sha256=aed32e5d7f83da8d91dc5cd266791282eb2c4d0393ae825d26786d1cf72ac55c
 dotnet_sdk_version=10.0.405
-dotnet_sdk_sha512=04194d97c08e371b9a91fa0617ad23dc6b228d3f7c776201c01af1433d569f95f3f30c88c6617c3bbc70f54eb8b4c4333a8b02bdb3ec80fb684dce54e2a37da5
+case "$(uname -m)" in
+aarch64 | arm64)
+    uv_target=aarch64-unknown-linux-gnu
+    uv_sha256=2eefc2d3869caf3d37b709ac7c06b5edf41fedae286a0c0d98f62ee20f8980b4
+    dotnet_rid=linux-arm64
+    dotnet_sdk_sha512=edd11c67120c01ca567547f5eaf018fbff6dad7f3bf09b2528b81f4e52c99aec931be3a486552578b988937ef3fabf7a097e9d9fdc91473c79503ae3cee8d7bb
+    ;;
+*)
+    uv_target=x86_64-unknown-linux-gnu
+    uv_sha256=aed32e5d7f83da8d91dc5cd266791282eb2c4d0393ae825d26786d1cf72ac55c
+    dotnet_rid=linux-x64
+    dotnet_sdk_sha512=04194d97c08e371b9a91fa0617ad23dc6b228d3f7c776201c01af1433d569f95f3f30c88c6617c3bbc70f54eb8b4c4333a8b02bdb3ec80fb684dce54e2a37da5
+    ;;
+esac
 
 # Tools already fetched into this folder come first, so check and the build find them.
 export PATH="$here/build/tools/bin:$here/build/tools/dotnet:$PATH"
@@ -68,7 +80,10 @@ check() {
     if [ "$os" = Linux ]; then
         kernel=$(uname -r | sed 's/[^0-9.].*//')
         version_ge "$kernel" 6.7 || miss "Linux 6.7 or later (userfaultfd write protection); this is $(uname -r)"
-        [ "$(uname -m)" = x86_64 ] || miss "an x86-64 machine; this is $(uname -m)"
+        case "$(uname -m)" in
+        x86_64 | aarch64) ;;
+        *) miss "an x86-64 or AArch64 machine; this is $(uname -m)" ;;
+        esac
     elif [ "$os" = Darwin ]; then
         [ "$(uname -m)" = arm64 ] || miss "Apple silicon (arm64); this is $(uname -m)"
         version_ge "$(sw_vers -productVersion)" 14.4 || miss "macOS 14.4 or later; this is $(sw_vers -productVersion)"
@@ -121,9 +136,9 @@ check() {
     echo "all prerequisites found"
 }
 
-# can_fetch: fetch_tools works on Linux x86-64 only.
+# can_fetch: fetch_tools works on Linux x86-64 and AArch64.
 can_fetch() {
-    [ "$os" = Linux ] && [ "$(uname -m)" = x86_64 ]
+    [ "$os" = Linux ] && { [ "$(uname -m)" = x86_64 ] || [ "$(uname -m)" = aarch64 ]; }
 }
 
 # download URL FILE: curl, or wget when curl is missing.
@@ -155,7 +170,7 @@ fetch_tools() {
     if ! have uv; then
         echo "Downloading uv $uv_version (about 20 MB) into build/tools/bin ..."
         f="$dl/uv.tar.gz"
-        download "https://github.com/astral-sh/uv/releases/download/$uv_version/uv-x86_64-unknown-linux-gnu.tar.gz" "$f" || return 1
+        download "https://github.com/astral-sh/uv/releases/download/$uv_version/uv-$uv_target.tar.gz" "$f" || return 1
         verify_hash sha256sum "$f" "$uv_sha256" || return 1
         tar -xzf "$f" --strip-components=1 -C "$here/build/tools/bin" || return 1
         rm -f "$f"
@@ -163,7 +178,7 @@ fetch_tools() {
     if ! { have dotnet && dotnet --list-sdks | grep -q '^10\.'; }; then
         echo "Downloading the .NET SDK $dotnet_sdk_version (about 200 MB) into build/tools/dotnet ..."
         f="$dl/dotnet-sdk.tar.gz"
-        download "https://builds.dotnet.microsoft.com/dotnet/Sdk/$dotnet_sdk_version/dotnet-sdk-$dotnet_sdk_version-linux-x64.tar.gz" "$f" || return 1
+        download "https://builds.dotnet.microsoft.com/dotnet/Sdk/$dotnet_sdk_version/dotnet-sdk-$dotnet_sdk_version-$dotnet_rid.tar.gz" "$f" || return 1
         verify_hash sha512sum "$f" "$dotnet_sdk_sha512" || return 1
         mkdir -p "$here/build/tools/dotnet"
         tar -xzf "$f" -C "$here/build/tools/dotnet" || return 1
@@ -178,7 +193,7 @@ case "${1:-}" in
     exit $?
     ;;
 --fetch-tools)
-    can_fetch || { echo "--fetch-tools works on Linux x86-64 only"; exit 1; }
+    can_fetch || { echo "--fetch-tools works on Linux x86-64 and AArch64 only"; exit 1; }
     fetch_tools || exit 1
     exit 0
     ;;
@@ -196,7 +211,7 @@ case "${1:-}" in
 esac
 
 if ! check; then
-    # only uv and/or the .NET SDK missing on Linux x86-64: fetch them and look again
+    # only uv and/or the .NET SDK missing on Linux: fetch them and look again
     if can_fetch && [ "$other_missing" -eq 0 ]; then
         fetch_tools || exit 1
         missing=0

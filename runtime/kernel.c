@@ -868,11 +868,10 @@ __asm__(".text\n"
         "    leaq 8(%rsp), %rsp\n"
         "    jmpq *-8(%rsp)\n"
         ".seh_endproc\n");
-#elif defined(__aarch64__) && !defined(__APPLE__)
-#error "kern_ap_stub: the AArch64 version is written for Mach-O (macOS symbol names, plat_intr_return)"
 #elif defined(__aarch64__)
-// The AArch64 version, macOS. Apple's arm64 ABI keeps a 128-byte red zone below sp (Clang puts the locals of leaf functions
-// there, and lifted functions are leaves), so the frame goes below it. The frame is a PlatIntrCtx: every general
+// The AArch64 version, macOS and Linux (Mach-O prefixes C symbols with an underscore, ELF does not: AP_SYM). Apple's
+// arm64 ABI keeps a 128-byte red zone below sp (Clang puts the locals of leaf functions there, and lifted functions are
+// leaves), so the frame goes below it; AAPCS64 on Linux has none, and the 128 bytes are only skipped there. The frame is a PlatIntrCtx: every general
 // register, sp, the interrupted pc, NZCV, FPCR, FPSR and all 32 SIMD registers at their full 128 bits. AArch64 has no
 // jump through memory and the interrupted code may have any register live, x30 included (a leaf keeps its return
 // address there), so the stub does not jump back itself: plat_intr_return has the OS load the whole frame.
@@ -880,10 +879,18 @@ _Static_assert(offsetof(PlatIntrCtx, sp) == 248 && offsetof(PlatIntrCtx, pc) == 
                    offsetof(PlatIntrCtx, nzcv) == 264 && offsetof(PlatIntrCtx, fpcr) == 272 &&
                    offsetof(PlatIntrCtx, q) == 288 && sizeof(PlatIntrCtx) == 800,
                "kern_ap_stub frame layout");
+#ifdef __APPLE__
+#define AP_SYM(name) "_" name
+#define AP_TYPE(name) ""
+#else
+#define AP_SYM(name) name
+#define AP_TYPE(name) ".type " name ", %function\n"
+#endif
 __asm__(".text\n"
-        ".globl _kern_ap_stub\n"
+        ".globl " AP_SYM("kern_ap_stub") "\n"
+        AP_TYPE("kern_ap_stub")
         ".p2align 4\n"
-        "_kern_ap_stub:\n"
+        AP_SYM("kern_ap_stub") ":\n"
         "    sub sp, sp, #928\n"       // 128 red zone + 800 PlatIntrCtx
         "    stp x0, x1, [sp, #0]\n"
         "    stp x2, x3, [sp, #16]\n"
@@ -924,11 +931,11 @@ __asm__(".text\n"
         "    stp q26, q27, [sp, #704]\n"
         "    stp q28, q29, [sp, #736]\n"
         "    stp q30, q31, [sp, #768]\n"
-        "    bl _kern_ap_rip\n"
+        "    bl " AP_SYM("kern_ap_rip") "\n"
         "    str x0, [sp, #256]\n"     // the interrupted pc
-        "    bl _kern_ap_yield\n"
+        "    bl " AP_SYM("kern_ap_yield") "\n"
         "    mov x0, sp\n"
-        "    bl _plat_intr_return\n"
+        "    bl " AP_SYM("plat_intr_return") "\n"
         "    brk #0x1\n");
 #else
 // The System V version: rsi and rdi are volatile there too, and the interrupted code may keep data in the 128 bytes

@@ -5,7 +5,7 @@ byte-identical), then runs `dotnet publish`. The default applies patches 0001-00
 min/max/clamp operations. Patch 0015 makes runtime storage-candidate resolution available only to explicit version-1
 NVN 2 compute requests; missing/version-0 requests retain the legacy pass. --defined-float-minmax also applies 0014's integer selection and numeric constant folding;
 this adds shader ALU work and has no established game visual or frame-time benefit. Needs the .NET 10 SDK, the MSVC build
-tools and vswhere.exe (docs/building.md). Run with .venv. On Linux it builds build/xlate/dkb_xlate for linux-x64, which
+tools and vswhere.exe (docs/building.md). Run with .venv. On Linux it builds build/xlate/dkb_xlate for linux-x64 (linux-arm64 on AArch64), which
 NativeAOT links with the system's clang (no MSVC), and on macOS for osx-arm64 (osx-x64 on Intel), which needs
 the Xcode command line tools for the linker; NativeAOT builds for the OS it runs on only.
 
@@ -37,9 +37,10 @@ BUILD = ROOT / "build" / "xlate"
 WIN = os.name == "nt"
 EXE = "dkb_xlate.exe" if WIN else "dkb_xlate"
 # NativeAOT builds for the OS it runs on: the target RID is this host's.
-# .NET runtime ids name the architecture arm64 / x64, while platform.machine() says arm64 / x86_64 on macOS.
+# .NET runtime ids name the architecture arm64 / x64, while platform.machine() says arm64 / x86_64 on macOS and
+# aarch64 / x86_64 on Linux.
 RID = "win-x64" if WIN else ("osx-x64" if platform.machine() == "x86_64" else "osx-arm64") if sys.platform == "darwin" \
-    else "linux-x64"
+    else ("linux-arm64" if platform.machine() == "aarch64" else "linux-x64")
 VSWHERE_DIR = Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Microsoft Visual Studio" / "Installer"
 DEFINED_FLOAT_MINMAX_PATCH = "0014-numeric-float-minmax-and-saturation.patch"
 
