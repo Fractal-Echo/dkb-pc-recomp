@@ -539,13 +539,22 @@ Started without RecompLauncher, every call returns at once. So far the events co
 `layer_01_dive` to `layer_16_dive` when the player reaches the layer after the one cleared (an activated checkpoint
 of that layer), `finale_a` and `finale_b` when the story ends (`IsClear`), and `fossils_01_all` (Lagoon) to
 `fossils_13_all` (the Planet Core) when every fossil of that layer is collected (each fossil's
-`FossilList.<guid>.IsGet`; 696 fossils on 3.2.0, checked on a 100% save). A slot's progress the session finds already
-in the save goes out as earned earlier.
+`FossilList.<guid>.IsGet`; 696 fossils on 3.2.0, checked on a 100% save). Also from the save:
+- `bananza_kong` to `bananza_snake`: the five entries of `PlayerStyle`, in the game's style enum order (Kong, Zebra,
+  Ostrich, Snake, Elephant). The saves seen so far have none, only Kong, or all five, so the order of the last four
+  comes from the enum's names in the executable.
+- `boss_poppy_final` and `boss_grumpy_final`: the `Boss` list of beaten bosses holds the Radiance Layer stage's boss
+  (Poppy Kong's last fight) and `DonZainLv2Save` (Grumpy Kong's).
+- `gold_10000`: `Money` at 10,000,000 or more. It is the gold held times 1000: the HUD shows 4688,60 for 4688600.
+- `odd_rock_friend` and `boss_void_mid`: Odd Rock's rescue is part of Ingot Isle, and Void Kong's fight is part of The
+  Junction, so these come with `layer_01_dive` and `layer_08_dive`.
+
+A slot's progress the session finds already in the save goes out as earned earlier.
 
 - `RL_ACH_TEST=1` turns on the library's Test Mode without the launcher; each event is also a line
   `achievements: <event>` in `logs/dkb.log`.
 - `DKB_ACH_NEW=<profile>/save/<user> dkb.exe --romfs <romfs> --probe-achievements` prints each slot's layers, its complete fossil
-  layers and the events a commit to that save would send; `DKB_ACH_OLD=<another save/user folder>` is the save it replaces.
+  layers, Bananzas, Radiance bosses and gold, and the events a commit to that save would send; `DKB_ACH_OLD=<another save/user folder>` is the save it replaces.
 
 ## Mods
 
