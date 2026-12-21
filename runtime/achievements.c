@@ -908,6 +908,7 @@ int ach_selftest(void) {
 
 // --probe-achievements: the events ach_save_commit would send for a commit from the save tree DKB_ACH_OLD (optional)
 // to DKB_ACH_NEW, each a save/<user> folder holding <slot>/progress.sav. Needs the RomFS for the checkpoint guids.
+// With RL_SESSION set the events also go to that launcher's channel, as in a game.
 int probe_achievements(void) {
     char image[PLAT_PATH_MAX];
     snprintf(image, sizeof image, "%s/romfs.bin", rt_config()->romfs);
@@ -922,6 +923,7 @@ int probe_achievements(void) {
         return 1;
     }
     ach_on = 1;
+    if (env_on("RL_SESSION")) ach_init();   // a launcher's channel: the events go through the library to it
     plat_xchg32(&index_state, build_index());
     printf("probe-achievements: %zu checkpoints, fossils, doors and gems indexed from %zu stages; %d challenge doors, "
            "%d Quiztones, %d Smashintones, %zu terrain types, %d skills, %d outfits; fossils per layer:", ncps,
@@ -946,5 +948,6 @@ int probe_achievements(void) {
     }
     ach_save_commit(old_root, new_root);
     fire(pending_earlier, 1), fire(pending_now, 0);
+    for (int i = 0; i < 100 && env_on("RL_SESSION"); i++) rl_ach_frame(), plat_sleep_ms(10);   // let the queue drain
     return index_state == 2 ? 0 : 1;
 }

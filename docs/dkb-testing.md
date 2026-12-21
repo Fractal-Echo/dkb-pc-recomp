@@ -581,7 +581,10 @@ A slot's progress the session finds already in the save goes out as earned earli
 - `RL_ACH_TEST=1` turns on the library's Test Mode without the launcher; each event is also a line
   `achievements: <event>` in `logs/dkb.log`.
 - `DKB_ACH_NEW=<profile>/save/<user> dkb.exe --romfs <romfs> --probe-achievements` prints each slot's layers, its complete fossil
-  layers, Bananzas, Radiance bosses, gold, Countries, doors and Quiztone, Smashintone and treehouse gems, and the events a commit to that save would send; `DKB_ACH_OLD=<another save/user folder>` is the save it replaces.
+  layers, Bananzas, Radiance bosses, gold, Countries, doors and Quiztone, Smashintone and treehouse gems, and the events a commit to that save would send; `DKB_ACH_OLD=<another save/user folder>` is the save it replaces. With `RL_SESSION=<pipe name>` (RecompLauncher's channel, a
+  named pipe on Windows) the probe also sends those events through the library to that pipe, which tests the whole
+  channel without playing to a save commit: a copy of a finished save sent 51 events and a stand-in launcher received
+  all 51.
 
 ## Mods
 
