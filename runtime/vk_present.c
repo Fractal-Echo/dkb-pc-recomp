@@ -630,7 +630,17 @@ static int present_image(VkImage src, VkImageLayout layout, VkFormat fmt, int w,
     if (!hdr_img)
         sync_barrier(cb, dst, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_TRANSFER_BIT, 0,
                      VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-    const int rect[4] = {cx, cy, cw, ch};
+    const int base_rect[4] = {cx, cy, cw, ch};
+    // Reflex 2 Frame Warp (DKB_REFLEX2, vk_reflex2.c): reprojects the SDR frame before colour adjustment, scaling and UI.
+    VkImage warped = general && !native_hdr && !plain ? vk_reflex2_record(cb, slot, src, fmt, w, h, base_rect)
+                                                      : VK_NULL_HANDLE;
+    if (warped != VK_NULL_HANDLE) {
+        src = warped;
+        fmt = VK_FORMAT_R8G8B8A8_UNORM;
+        w = cw;
+        h = ch;
+    }
+    const int rect[4] = {warped != VK_NULL_HANDLE ? 0 : cx, warped != VK_NULL_HANDLE ? 0 : cy, cw, ch};
     int to[4];   // where the picture goes in the swapchain image: {x, y, w, h}
     gfx_fit_rect(cw, ch, (int)g_sc_ext.width, (int)g_sc_ext.height, to);
     if (to[2] != (int)g_sc_ext.width || to[3] != (int)g_sc_ext.height) {   // black bars beside or above and below it

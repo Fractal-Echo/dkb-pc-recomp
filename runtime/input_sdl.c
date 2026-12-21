@@ -253,3 +253,8 @@ void ikb_mouse_take(int32_t *dx, int32_t *dy) {
     *dx = plat_xchg32(&mouse_dx, 0);
     *dy = plat_xchg32(&mouse_dy, 0);
 }
+
+void ikb_mouse_peek(int32_t *dx, int32_t *dy) {
+    *dx = __atomic_load_n(&mouse_dx, __ATOMIC_RELAXED);
+    *dy = __atomic_load_n(&mouse_dy, __ATOMIC_RELAXED);
+}

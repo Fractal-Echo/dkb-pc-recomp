@@ -26,6 +26,7 @@
 #include "flight.h"
 #include "gfx.h"
 #include "host.h"
+#include "input.h"
 #include "nvn_api.h"
 #include "vk.h"
 #include "vk_exec.h"
@@ -35,7 +36,7 @@
 
 #define WEAK __attribute__((weak))
 
-typedef struct { VkImage image; VkFormat format; int w, h, has_crop, crop[4]; uint64_t frame, at, queued, value; VkFiInputs fi; uint64_t antilag, reflex; } PresentJob;
+typedef struct { VkImage image; VkFormat format; int w, h, has_crop, crop[4]; uint64_t frame, at, queued, value; VkFiInputs fi; VkReflex2Inputs r2; uint64_t antilag, reflex; } PresentJob;
 
 static PlatMutex pl = PLAT_MUTEX_INIT;
 static PlatCond pcv = PLAT_COND_INIT;   // job queued, job taken, job submitted
@@ -98,9 +99,12 @@ static void present_main(void *arg) {
         int blit = 0;
         // a game frame vk_fg_show still owes the screen goes out before this job's own (vk_framegen.c vk_fg_owed_flip)
         if (made != 1) vk_fg_owed_flip();
-        if (!made && !held)
+        if (!made && !held) {
+            vk_reflex2_set_frame(&j.r2);
             blit = vk_present_blit(j.image, VK_IMAGE_LAYOUT_GENERAL, j.format, j.w, j.h, j.has_crop ? j.crop : NULL,
                                    flight_on ? j.frame : 0, j.antilag, j.reflex);
+            vk_reflex2_set_frame(NULL);
+        }
         uint64_t f = vk_sync_submit(NULL, 0, 0); // no guest reports; this value only covers the blit
         if (j.value && f != j.value)
             rt_fatal("vk: the present of frame %llu signalled %llu, queued as %llu", (unsigned long long)j.frame,
@@ -141,7 +145,8 @@ void vk_present_drain(void) {
 // presented; value: the timeline value queued for this present (asynchronous replay), 0 for the next one (synchronous).
 // antilag, reflex: the frame's Anti-Lag 2 index and NVIDIA Reflex present id, taken when the game presented (vk_be_present).
 static void present_image(const tex_t *t, const int crop[4], uint64_t at_ns, uint64_t queued, uint64_t frame,
-                          uint64_t value, uint64_t antilag, uint64_t reflex) {
+                          uint64_t value, uint64_t antilag, uint64_t reflex, int look_ok, const double look_deg[2],
+                          const int invert[2]) {
     static volatile int32_t n_skipped;
     vk_exec_frame_log(t, frame);
     vk_mem_census(frame);
@@ -168,6 +173,12 @@ static void present_image(const tex_t *t, const int crop[4], uint64_t at_ns, uin
     // The depth and motion the temporal upscaler was given for this frame (vk_fsr3fi.c): taken here, on the thread that
     // recorded the frame, before the next frame's are noted
     vk_fsr3fi_take(&j.fi);
+    if (vk_reflex2_wanted()) {
+        if (!vk_reflex2_take(&j.r2)) vk_dlss_take_scene_for_reflex2(&j.r2);
+        j.r2.look_ok = look_ok;
+        if (look_deg) { j.r2.look_deg[0] = look_deg[0]; j.r2.look_deg[1] = look_deg[1]; }
+        if (invert) { j.r2.invert[0] = invert[0]; j.r2.invert[1] = invert[1]; }
+    }
     plat_mutex_lock(&pl);
     if (!present_thread) {
         if (!plat_thread_spawn(present_main, NULL, "vk present", 0)) rt_fatal("vk: cannot start the present thread");
@@ -188,6 +199,9 @@ typedef struct {
     uint64_t value, submit_no, at, queued, submitted_ticks;
     uint64_t antilag;   // RI_PRESENT: the frame's Anti-Lag 2 index (vk_antilag_frame)
     uint64_t reflex;    // RI_PRESENT: the frame's NVIDIA Reflex present id (vk_reflex_present_begins)
+    int look_ok;
+    double look_deg[2];
+    int invert[2];
     uint64_t *h;
     const tex_t *tex;   // RI_RELEASE: a copy the item owns (the game may reuse the object's memory)
                         // RI_WRITE_BACK: at is the guest address, queued the size
@@ -283,7 +297,8 @@ static void replay_main(void *arg) {
             free((void *)it.tex);
         } else {
             uint64_t frame = __atomic_add_fetch(&gfx_counters.frames, 1, __ATOMIC_RELAXED);
-            present_image(it.tex, it.has_crop ? it.crop : NULL, it.at, it.queued, frame, it.value, it.antilag, it.reflex);
+            present_image(it.tex, it.has_crop ? it.crop : NULL, it.at, it.queued, frame, it.value, it.antilag, it.reflex,
+                          it.look_ok, it.look_deg, it.invert);
         }
         plat_mutex_lock(&rl);
         if (it.kind == RI_SUBMIT) r_submit_done = it.submit_no;
@@ -398,11 +413,18 @@ void gfx_exit_log(void) {
 static void vk_be_present(const tex_t *t, const int crop[4], uint64_t at_ns) {
     vk_sync_start();
     uint64_t reflex = vk_reflex_present_begins();   // NVIDIA Reflex: this frame's simulation ended; its present id
+    int look_ok = 0;
+    double look_deg[2] = {0.0, 0.0};
+    int invert[2] = {0, 0};
+    if (vk_reflex2_wanted()) {
+        look_ok = input_mouse_consumed_snapshot(look_deg);
+        dkb_camera_invert(invert);
+    }
     if (!gfx_replay_async()) {
         uint64_t frame = __atomic_add_fetch(&gfx_counters.frames, 1, __ATOMIC_RELAXED);
         perf_present(frame);   // before vk_exec_frame_log, which resets the frame's exec counts the flight recorder reads
         if (frame % 1800 == 0) nowait_log(frame, 0);
-        present_image(t, crop, at_ns, kern_now_ns(), frame, 0, vk_antilag_frame(), reflex);
+        present_image(t, crop, at_ns, kern_now_ns(), frame, 0, vk_antilag_frame(), reflex, look_ok, look_deg, invert);
         vk_antilag_input();   // AMD Anti-Lag 2: the next frame's input stage, where the driver waits for its start
         vk_reflex_sleep();    // NVIDIA Reflex: the driver's sleep until the next frame should start
         return;
@@ -421,7 +443,8 @@ static void vk_be_present(const tex_t *t, const int crop[4], uint64_t at_ns) {
     perf_present(frame);
     if (frame % 1800 == 0) replay_log(frame, 0);
     ReplayItem it = {.kind = RI_PRESENT, .tex = t, .at = at_ns, .queued = kern_now_ns(), .antilag = vk_antilag_frame(),
-                    .reflex = reflex};
+                    .reflex = reflex, .look_ok = look_ok, .look_deg = {look_deg[0], look_deg[1]},
+                    .invert = {invert[0], invert[1]}};
     if (crop) {
         it.has_crop = 1;
         for (int i = 0; i < 4; i++) it.crop[i] = crop[i];

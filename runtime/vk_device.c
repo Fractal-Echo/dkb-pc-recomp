@@ -242,6 +242,11 @@ static int create_instance(void) {
         int nd = vk_dlss_instance_exts(dx, 16);
         for (int i = 0; i < nd && n_ext < 26; i++)
             if (!listed(ext, n_ext, dx[i]) && instance_ext_present(dx[i])) ext[n_ext++] = dx[i];
+    } else if (vk_reflex2_wanted()) {   // reflex2 = 1 without DLSS: the same NGX extensions
+        const char *dx[16];
+        int nd = vk_ngx_instance_exts(dx, 16);
+        for (int i = 0; i < nd && n_ext < 26; i++)
+            if (!listed(ext, n_ext, dx[i]) && instance_ext_present(dx[i])) ext[n_ext++] = dx[i];
     }
     // MoltenVK is a portability implementation: the loader only lists it for an instance that asks for the portability
     // enumeration extension, and the logical device then enables VK_KHR_portability_subset (create_device). Only on
@@ -686,16 +691,29 @@ static int create_device(void) {
     // upscaler = dlss on an NVIDIA GPU: the device extensions NVIDIA NGX asks for (vk_dlss.c), where the device has
     // them, after the two above that n_ext -= 2 may take back. VK_EXT_buffer_device_address stays out when the core
     // bufferDeviceAddress feature is on: both together are invalid (VUID-VkDeviceCreateInfo-pNext-04748).
+    int ngx_exts = 0;
     if (vk_dlss_wanted() && g_vk.props.vendorID == 0x10de) {
         const char *dx[16];
         int nd = vk_dlss_device_exts(dx, 16);
+        ngx_exts = 1;
         for (int i = 0; i < nd && n_ext < 48; i++) {
             if (!has_ext(ep, ne, dx[i])) rt_log("dlss: the device lacks %s, which NGX asks for (an older driver?)", dx[i]);
             else if (!listed(ext, n_ext, dx[i]) &&
                      !(c->f12.bufferDeviceAddress && !strcmp(dx[i], VK_EXT_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME)))
                 ext[n_ext++] = dx[i];
         }
+    } else if (vk_reflex2_wanted() && g_vk.props.vendorID == 0x10de) {
+        const char *dx[16];
+        int nd = vk_ngx_device_exts(dx, 16);
+        ngx_exts = 1;
+        for (int i = 0; i < nd && n_ext < 48; i++) {
+            if (!has_ext(ep, ne, dx[i])) rt_log("reflex2: the device lacks %s, which NGX asks for (an older driver?)", dx[i]);
+            else if (!listed(ext, n_ext, dx[i]) &&
+                     !(c->f12.bufferDeviceAddress && !strcmp(dx[i], VK_EXT_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME)))
+                ext[n_ext++] = dx[i];
+        }
     }
+    vk_reflex2_device_created(ngx_exts);
     // An NVIDIA GPU on Windows: external memory and semaphores from Win32 handles, which DLSS Frame Generation through
     // D3D12 shares its images and fence with (vk_dlssg.cpp). Asked for always: frame_gen_by can be changed while the
     // game runs, and the device is made once.
@@ -848,6 +866,7 @@ static void destroy_all(void) {
     vk_reflex_release();   // its semaphore goes with the device, once the present side is gone
     if (g_vk.device) vkDeviceWaitIdle(g_vk.device);
     if (g_vk.device) vk_clear_shutdown(g_vk.device);
+    if (g_vk.device) vk_reflex2_release();   // release Feature 15 before NGX shuts down in vk_dlss_release
     if (g_vk.device) vk_dlss_release();
     if (g_vk.device) vk_sidecar_release();
     if (g_vk.device) vk_gtao_release();   // DKB_AO's passes (vk_gtao.c)

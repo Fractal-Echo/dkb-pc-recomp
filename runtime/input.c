@@ -402,6 +402,7 @@ static void rec_apply(uint64_t b, const int32_t sl[2], const int32_t sr[2]) {
 static float mouse_sens = -1;              // DKB_MOUSE_SENS, 0 = mouse camera off; live (cfg_version)
 static unsigned mouse_sens_seen;
 static uint64_t mouse_direct_frame = ~0ull;  // most recent manual camera update, under lock
+static double mouse_consumed_deg[2];         // cumulative consumed direct-mouse degrees, under lock
 
 static float mouse_sens_get(void) {
     unsigned ver = cfg_version();
@@ -1219,6 +1220,8 @@ int input_mouse_direct(float degrees[2]) {
     // Discard motion accumulated while a scripted camera or a menu owned the view.
     degrees[0] = enabled && continuous ? dx * scale : 0;
     degrees[1] = enabled && continuous ? dy * scale : 0;
+    if (degrees[0] != 0.0f) mouse_consumed_deg[0] += (double)degrees[0];
+    if (degrees[1] != 0.0f) mouse_consumed_deg[1] += (double)degrees[1];
     plat_mutex_unlock(&lock);
     return enabled && scale > 0;
 }
@@ -1234,6 +1237,48 @@ int input_mouse_direct_recent(void) {
 int input_cursor_allowed(void) {
     const char *in = cfg_get("DKB_INPUT");
     return g_block != 1 && g_menu != 1 && mouse_sens_get() > 0 && !(in && !strcmp(in, "none"));
+}
+
+static int mouse_direct_active_locked(float *scale_out) {
+    if (!mouse_direct_mode()) return 0;
+    const char *in = cfg_get("DKB_INPUT");
+    if (in && !strcmp(in, "none")) return 0;
+    float scale = mouse_sens_get() * 0.064f;
+    if (!(scale > 0)) return 0;
+    uint64_t frame = __atomic_load_n(&gfx_counters.frames, __ATOMIC_RELAXED);
+    int recent = mouse_direct_frame != ~0ull && frame - mouse_direct_frame <= 2;
+    if (!recent || !ikb_captured() || !ikb_foreground() || g_block || g_menu) return 0;
+    if (scale_out) *scale_out = scale;
+    return 1;
+}
+
+int input_mouse_consumed_snapshot(double deg[2]) {
+    plat_mutex_lock(&lock);
+    int ok = mouse_direct_active_locked(NULL);
+    if (ok) {
+        deg[0] = mouse_consumed_deg[0];
+        deg[1] = mouse_consumed_deg[1];
+    } else {
+        deg[0] = deg[1] = 0.0;
+    }
+    plat_mutex_unlock(&lock);
+    return ok;
+}
+
+int input_mouse_cumulative(double deg[2]) {
+    plat_mutex_lock(&lock);
+    float scale = 0.0f;
+    int ok = mouse_direct_active_locked(&scale);
+    if (ok) {
+        int32_t dx = 0, dy = 0;
+        ikb_mouse_peek(&dx, &dy);
+        deg[0] = mouse_consumed_deg[0] + (double)dx * (double)scale;
+        deg[1] = mouse_consumed_deg[1] + (double)dy * (double)scale;
+    } else {
+        deg[0] = deg[1] = 0.0;
+    }
+    plat_mutex_unlock(&lock);
+    return ok;
 }
 
 void input_block(int on) {

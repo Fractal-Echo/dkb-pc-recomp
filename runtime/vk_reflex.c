@@ -83,10 +83,19 @@ static int ready(void) {
     return R.ready;
 }
 
-// The setting, 0 to 2.
+// The setting, 0 to 2. Reflex 2 supersedes Reflex 1 when both are set.
 static int wanted_mode(void) {
     int v = cfg_int("DKB_REFLEX");
-    return v < 0 ? 0 : v > 2 ? 2 : v;
+    v = v < 0 ? 0 : v > 2 ? 2 : v;
+    if (v && vk_reflex2_wanted()) {
+        static int excl_logged;
+        if (!excl_logged) {
+            excl_logged = 1;
+            rt_log("vk: NVIDIA Reflex 1 off while Reflex 2 Frame Warp is enabled (mutually exclusive)");
+        }
+        return 0;
+    }
+    return v;
 }
 
 // With rl held: the setting on, the extension and its feature, a swapchain made with latency mode, and no frame

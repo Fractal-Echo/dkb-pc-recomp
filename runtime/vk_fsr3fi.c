@@ -727,9 +727,12 @@ static int pictures_for(uint32_t w, uint32_t h, VkFormat format) {
 }
 
 void vk_fsr3fi_note_picture(VkCommandBuffer cb, const VkTexImage *out) {
-    if (!out || !out->image || strcmp(cfg_value("DKB_FRAME_GEN"), "2x") || !inputs_wanted()) return;
+    if (!out || !out->image) return;
+    int fi = !strcmp(cfg_value("DKB_FRAME_GEN"), "2x") && inputs_wanted();
+    int r2 = vk_reflex2_wanted() && !vk_fg_mode();
+    if (!fi && !r2) return;
     plat_mutex_lock(&nl);
-    if (noted.valid && pictures_for(out->width, out->height, out->format)) {
+    if ((fi ? noted.valid : 1) && pictures_for(out->width, out->height, out->format)) {
         const uint32_t slot = P.next++ % PICTURES;
         // the upscaler's writes to the output, and this copy's earlier reads (two frames ago) of the slot
         VkImageMemoryBarrier2 to_general = {.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
@@ -758,7 +761,8 @@ void vk_fsr3fi_note_picture(VkCommandBuffer cb, const VkTexImage *out) {
         memory_barrier(cb, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                        VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                        VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT);
-        noted.picture = P.img[slot].view, noted.picture_w = P.w, noted.picture_h = P.h;
+        if (fi) noted.picture = P.img[slot].view, noted.picture_w = P.w, noted.picture_h = P.h;
+        if (r2) vk_reflex2_note_picture(P.img[slot].image, P.img[slot].view, P.w, P.h);
     }
     plat_mutex_unlock(&nl);
 }
