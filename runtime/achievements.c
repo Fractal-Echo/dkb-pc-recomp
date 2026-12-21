@@ -41,6 +41,14 @@
 // - "SkillLevel", an IntArray, is the level of each skill in the order of the executable's skill type enum (SKILLS).
 //   Each skill's top level is the length of its LevelInfos in SkillMenuPlacement; on players' saves no entry is above
 //   it and many sit at it.
+// - The wardrobe shop (Shop/WardrobeShopElement.alsarc) lists every outfit for sale: CategoryId (Player_Tie when
+//   absent), ItemId IdNN (Id01 when absent), VariationId (B, C) for Pauline's dresses, a CostLvN per level and
+//   IsFortifiable when it has levels to buy. The save keeps, per category, a BoolArray of what the player owns, entry 0
+//   being the outfit they start in (OUTFIT_OWNED), and an IntArray of levels for the upgradable ones (OUTFIT_LEVEL);
+//   the names of those arrays are not known, only their hashes. "FossilNum" holds two IntArrays of the 30 fossil
+//   currencies, collected and held: on all players' saves what they spent of each is exactly the price of the
+//   outfits these arrays mark, levels included, which is what tells them apart from the second BoolArray each
+//   category has.
 // - DK Artist time is not in the save: it is timed from the stage opens (ach_file_opened).
 // - Rescuing Odd Rock is part of Ingot Isle and beating Void Kong part of The Junction, so those two come with leaving
 //   that layer, as layer_01_dive and layer_08_dive do.
@@ -129,12 +137,14 @@ enum { STYLE = 48, N_STYLE = 5, BOSS_POPPY = 53, BOSS_GRUMPY = 54, GOLD = 55, OD
 // Progress and event bits from the challenge doors and the gems: COUNTRY + k the 2D course COUNTRIES[k] beaten,
 // TREEHOUSE the gem in DK's treehouse, RUINS every challenge course beaten, QUIZ every Quiztone's gem, SMASH every
 // Smashintone's gem, REHEARSALS every elder's Bananza Rehearsal (IsClearTrial), SMASH_100K 100,000 m³ of one terrain,
-// SKILLS every skill of the skill menu at its top level.
+// SKILLS every skill of the skill menu at its top level, OUTFIT_FIRST any outfit of the wardrobe shop bought,
+// OUTFITS_ALL every one, OUTFITS_MAX every upgradable one at its top level.
 enum { COUNTRY = 18, N_COUNTRY = 4, TREEHOUSE = 22, RUINS = 23, QUIZ = 24, SMASH = 25, REHEARSALS = 26, SMASH_100K = 27,
-       SKILLS = 28 };
+       SKILLS = 28, OUTFIT_FIRST = 29, OUTFITS_ALL = 30, OUTFITS_MAX = 31 };
 #define SAVE_BITS (FOSSIL_BITS | ((1ll << N_STYLE) - 1) << STYLE | 1ll << BOSS_POPPY | 1ll << BOSS_GRUMPY | 1ll << GOLD | \
                    ((1ll << N_COUNTRY) - 1) << COUNTRY | 1ll << TREEHOUSE | 1ll << RUINS | 1ll << QUIZ | 1ll << SMASH | \
-                   1ll << REHEARSALS | 1ll << SMASH_100K | 1ll << SKILLS)
+                   1ll << REHEARSALS | 1ll << SMASH_100K | 1ll << SKILLS | \
+                   1ll << OUTFIT_FIRST | 1ll << OUTFITS_ALL | 1ll << OUTFITS_MAX)
 static const char *const STYLE_EVENT[N_STYLE] = {"bananza_kong", "bananza_zebra", "bananza_ostrich", "bananza_snake",
                                                  "bananza_elephant"};
 // The four 2D challenge courses: the layer's stage and the Index of their DoorChallengeCourse, which is the course's
@@ -167,6 +177,15 @@ static const char *const SKILL_NAME[] = {
 enum { N_SKILL = sizeof SKILL_NAME / sizeof *SKILL_NAME };
 static uint32_t skill_top[N_SKILL];   // each skill's top level in the skill menu; 0 for None
 static int skills_in;                 // the skills SkillMenuPlacement gave a top level
+// The wardrobe's categories: the shop's CategoryId, the hash of the save's BoolArray of the outfits owned (entry
+// IdNN, or IdNN * 3 + variation for Pauline's dresses) and of its IntArray of levels (entry IdNN; 0 when none).
+enum { N_CATEGORY = 4 };
+static const struct { const char *name; uint32_t owned, level; } CATEGORY[N_CATEGORY] = {
+    {"Player_Color", 0xff8fc539u, 0}, {"Pauline_Wear", 0x3fd8ed64u, 0xa7d0c560u},
+    {"Player_Jeans", 0x75df8a4du, 0xd5e194d5u}, {"Player_Tie", 0x81cb8566u, 0xeb2c2fcau}};
+typedef struct { uint8_t category, top; uint16_t owned, level; } Outfit;   // top 0: no levels to buy
+static Outfit outfits[256];
+static int noutfits, nupgradable;   // the outfits, and those with levels to buy
 static uint32_t *radiance;          // the hashes of the guids in the Radiance Layer's stage file, sorted
 static size_t nradiance;
 static volatile int32_t index_state;   // 0 not started, 1 building, 2 built, -1 failed (no layer achievements)
@@ -475,6 +494,47 @@ static void load_skills(void) {
     free(d);
 }
 
+// The outfits the wardrobe shop sells, from its elements in the RomFS.
+static void load_outfits(void) {
+    size_t n = 0;
+    uint8_t *d = load_stage("Shop/WardrobeShopElement.alsarc.zs", &n);
+    noutfits = nupgradable = 0;
+    int full = 0;
+    for (size_t i = 0; d && i + 16 <= n; i++) {   // each element is a little-endian BYML of the archive
+        if (d[i] != 'Y' || d[i + 1] != 'B' || d[i + 2] < 2 || d[i + 2] > 10 || d[i + 3]) continue;
+        Byml b = {d + i, n - i, 0, 0, 0};
+        uint32_t c, root = b32(&b, 12), cost, v;
+        b.keys = b32(&b, 4), b.strs = b32(&b, 8);
+        if (node(&b, b.keys, &c) != 0xC2 || node(&b, b.strs, &c) != 0xC2 || get(&b, root, "CostLv1", &cost) != 0xC1)
+            continue;
+        const char *cat = get_str(&b, root, "CategoryId"), *id = get_str(&b, root, "ItemId"),
+                   *var = get_str(&b, root, "VariationId");
+        int k = 0, item = id && !strncmp(id, "Id", 2) ? atoi(id + 2) : 1, top = 1;
+        while (k < N_CATEGORY && strcmp(cat ? cat : "Player_Tie", CATEGORY[k].name)) k++;
+        if (k == N_CATEGORY || item < 1 || item > 99) continue;   // Empty, or a category not known here
+        char key[8];
+        for (int lv = 2; lv <= 99; lv++, top++)
+            if (snprintf(key, sizeof key, "CostLv%d", lv), get(&b, root, key, &cost) != 0xC1) break;
+        Outfit o = {(uint8_t)k, (uint8_t)(get(&b, root, "IsFortifiable", &v) == 0xD0 && v ? top : 0), (uint16_t)item,
+                    (uint16_t)item};
+        if (CATEGORY[k].level == 0) o.top = 0;
+        if (k == 1) o.owned = (uint16_t)(item * 3 + (var && *var >= 'A' && *var <= 'C' ? *var - 'A' : 0));
+        int dup = 0;
+        for (int j = 0; j < noutfits; j++)
+            if (outfits[j].category == o.category && outfits[j].owned == o.owned) {
+                dup = 1;
+                if (o.top > outfits[j].top) outfits[j].top = o.top;
+            }
+        if (dup) continue;
+        if (noutfits < (int)(sizeof outfits / sizeof *outfits)) outfits[noutfits++] = o;
+        else full = 1;
+    }
+    free(d);
+    for (int j = 0; j < noutfits; j++) nupgradable += outfits[j].top > 0;
+    if (full) rt_log("achievements: the wardrobe has more outfits than its table; the outfit achievements stay locked");
+    if (full) noutfits = nupgradable = 0;
+}
+
 static int build_index(void) {
     size_t nflags = 0, nfossils = 0, ndoors = 0, cap = 0;
     Pair *flags = struct_members(mmh3("CheckPointList", 14), by_value, &nflags);
@@ -485,6 +545,7 @@ static int build_index(void) {
     // with every course done; a City Smash course beaten under the score for a gem is true with no gem.
     Pair *doors = struct_members(0x862d7315u, by_key, &ndoors);
     load_skills();
+    load_outfits();
     free(smashed);
     smashed = struct_floats(mmh3("VoxelDestruction", 16), &nsmashed);
     if (!flags || !nflags) {
@@ -553,8 +614,8 @@ static int build_index(void) {
     ncps = kept;
     if (missing) ruins_in = quiz_in = smash_in = 0;
     rt_log("achievements: %zu of the %zu checkpoints and %zu of the %zu fossils GameDataList declares found in the "
-           "layers' stages; %d challenge doors, %d Quiztones, %d Smashintones, %zu terrain types, %d skills", ncheck, nflags,
-           nfound, nfossils, ruins_in, quiz_in, smash_in, nsmashed, skills_in);
+           "layers' stages; %d challenge doors, %d Quiztones, %d Smashintones, %zu terrain types, %d skills, %d outfits",
+           ncheck, nflags, nfound, nfossils, ruins_in, quiz_in, smash_in, nsmashed, skills_in, noutfits);
     return ncheck ? 2 : -1;
 }
 
@@ -581,6 +642,7 @@ static int64_t progress_of(const char *path, int got_out[3]) {
     const uint32_t is_clear = mmh3("IsClear", 7), style = mmh3("PlayerStyle", 11), boss = mmh3("Boss", 4),
                    money = mmh3("Money", 5), trials = mmh3("IsClearTrial", 12), skill = mmh3("SkillLevel", 10);
     int got[N_FOSSIL] = {0}, section = 0, ruins = 0, quiz = 0, smash = 0;
+    uint32_t owned_at[N_CATEGORY] = {0}, level_at[N_CATEGORY] = {0};   // where each category's arrays are, 0 none
     mask = 0;
     for (uint32_t o = 0x28; o + 8 <= end; o += 8) {
         uint32_t h, v, count;
@@ -588,6 +650,10 @@ static int64_t progress_of(const char *path, int got_out[3]) {
         if (!h) {   // the next type's section
             section++;
             continue;
+        }
+        for (int k = 0; k < N_CATEGORY && v >= 8 && v <= n - 4; k++) {
+            if (section == 1 && h == CATEGORY[k].owned) owned_at[k] = v;
+            if (section == 3 && CATEGORY[k].level && h == CATEGORY[k].level) level_at[k] = v;
         }
         if (section == 1 && h == style && v <= n - 4) {
             memcpy(&count, b + v, 4);
@@ -638,6 +704,26 @@ static int64_t progress_of(const char *path, int got_out[3]) {
     }
     for (int k = 0; k < N_FOSSIL; k++)
         if (fossils_in[k] && got[k] >= fossils_in[k]) mask |= 1ll << (FOSSIL + k);
+    if (noutfits) {   // the wardrobe: any outfit bought, all of them, every upgradable one at its top level
+        int any = 0, all = 1, max = 1;
+        for (int i = 0; i < noutfits; i++) {
+            const Outfit *o = &outfits[i];
+            uint32_t at = owned_at[o->category], count = 0, lat = level_at[o->category];
+            int has = 0;
+            if (at) memcpy(&count, b + at, 4);
+            if (at && o->owned < count && at + 4ull + o->owned / 8 < n) has = b[at + 4 + o->owned / 8] >> (o->owned % 8) & 1;
+            any |= has, all &= has;
+            if (o->top) {
+                int32_t level = 0;
+                if (lat) memcpy(&count, b + lat, 4);
+                if (lat && o->level < count && lat + 8ull + 4ull * o->level <= n) memcpy(&level, b + lat + 4 + 4 * o->level, 4);
+                if (level < o->top) max = 0;
+            }
+        }
+        if (any) mask |= 1ll << OUTFIT_FIRST;
+        if (all) mask |= 1ll << OUTFITS_ALL;
+        if (max && nupgradable) mask |= 1ll << OUTFITS_MAX;
+    }
     if (ruins_in && ruins >= ruins_in) mask |= 1ll << RUINS;
     if (quiz_in && quiz >= quiz_in) mask |= 1ll << QUIZ;
     if (smash_in && smash >= smash_in) mask |= 1ll << SMASH;
@@ -693,7 +779,8 @@ static void fire(int64_t ev, int earlier) {
         {ODD_ROCK, "odd_rock_friend"}, {BOSS_VOID, "boss_void_mid"}, {BOSS_POPPY, "boss_poppy_final"},
         {BOSS_GRUMPY, "boss_grumpy_final"}, {GOLD, "gold_10000"}, {TREEHOUSE, "gem_treehouse"},
         {RUINS, "ruins_all"}, {QUIZ, "quiz_all"}, {SMASH, "smashintone_all"}, {REHEARSALS, "rehearsals_all"},
-        {SMASH_100K, "smash_100k"}, {SKILLS, "skills_max"}};
+        {SMASH_100K, "smash_100k"}, {SKILLS, "skills_max"},
+        {OUTFIT_FIRST, "outfit_first"}, {OUTFITS_ALL, "outfits_all"}, {OUTFITS_MAX, "outfits_max"}};
     for (size_t i = 0; i < sizeof ONE / sizeof *ONE; i++)
         if (ev >> ONE[i].bit & 1) ach_event(ONE[i].name, earlier);
 }
@@ -798,7 +885,8 @@ int ach_selftest(void) {
         {L(L_LAGOON) | FOSSIL_BITS, L(L_INGOT) | FOSSIL_BITS | L(ODD_ROCK)},   // every fossil
         {L(L_INGOT) | L(STYLE) | L(GOLD), L(STYLE) | L(GOLD)},   // the save's own bits pass through as they are
         {L(L_LAGOON) | (SAVE_BITS & ~FOSSIL_BITS), L(L_INGOT) | L(ODD_ROCK) | (SAVE_BITS & ~FOSSIL_BITS)},
-        {L(L_INGOT) | L(COUNTRY + 3) | L(RUINS) | L(REHEARSALS) | L(SKILLS), L(COUNTRY + 3) | L(RUINS) | L(REHEARSALS) | L(SKILLS)},   // not counted as layers past Ingot Isle
+        {L(L_INGOT) | L(COUNTRY + 3) | L(RUINS) | L(REHEARSALS) | L(SKILLS) | L(OUTFITS_MAX),
+         L(COUNTRY + 3) | L(RUINS) | L(REHEARSALS) | L(SKILLS) | L(OUTFITS_MAX)},   // not counted as layers past Ingot Isle
 #undef L
     };
     int fails = 0;
@@ -830,6 +918,7 @@ int ach_selftest(void) {
 
 // --probe-achievements: the events ach_save_commit would send for a commit from the save tree DKB_ACH_OLD (optional)
 // to DKB_ACH_NEW, each a save/<user> folder holding <slot>/progress.sav. Needs the RomFS for the checkpoint guids.
+// With RL_SESSION set the events also go to that launcher's channel, as in a game.
 int probe_achievements(void) {
     char image[PLAT_PATH_MAX];
     snprintf(image, sizeof image, "%s/romfs.bin", rt_config()->romfs);
@@ -844,10 +933,11 @@ int probe_achievements(void) {
         return 1;
     }
     ach_on = 1;
+    if (env_on("RL_SESSION")) ach_init();   // a launcher's channel: the events go through the library to it
     plat_xchg32(&index_state, build_index());
     printf("probe-achievements: %zu checkpoints, fossils, doors and gems indexed from %zu stages; %d challenge doors, "
-           "%d Quiztones, %d Smashintones, %zu terrain types, %d skills; fossils per layer:", ncps,
-           sizeof STAGES / sizeof *STAGES, ruins_in, quiz_in, smash_in, nsmashed, skills_in);
+           "%d Quiztones, %d Smashintones, %zu terrain types, %d skills, %d outfits; fossils per layer:", ncps,
+           sizeof STAGES / sizeof *STAGES, ruins_in, quiz_in, smash_in, nsmashed, skills_in, noutfits);
     for (int k = 0; k < N_FOSSIL; k++) printf(" %d", fossils_in[k]);
     printf("\n");
     for (int slot = 0; slot < 16; slot++) {
@@ -856,15 +946,21 @@ int probe_achievements(void) {
         int got[3];
         int64_t m = progress_of(path, got);
         if (m >= 0) printf("probe-achievements: slot %d layers 0x%05llx, fossil layers complete 0x%04llx, Bananzas 0x%02llx"
-                           ", Countries 0x%x, doors %d, Quiztone gems %d, Smashintone gems %d%s%s%s%s%s%s%s%s\n", slot,
+                           ", Countries 0x%x, doors %d, Quiztone gems %d, Smashintone gems %d%s%s%s%s%s%s%s%s%s%s%s\n", slot,
                            (unsigned long long)(m & 0x1ffff), (unsigned long long)((m & FOSSIL_BITS) >> FOSSIL),
                            (unsigned long long)(m >> STYLE & 0x1f), (unsigned)(m >> COUNTRY & 0xf), got[0], got[1],
                            got[2], m >> TREEHOUSE & 1 ? ", treehouse gem" : "", m >> REHEARSALS & 1 ? ", every rehearsal" : "", m >> SMASH_100K & 1 ? ", 100,000 m3 of a terrain" : "", m >> SKILLS & 1 ? ", skill tree maxed" : "",
+                           m >> OUTFIT_FIRST & 1 ? ", an outfit bought" : "", m >> OUTFITS_ALL & 1 ? ", every outfit" : "",
+                           m >> OUTFITS_MAX & 1 ? ", every outfit upgraded" : "",
                            m >> BOSS_POPPY & 1 ? ", Poppy Kong beaten in Radiance" : "",
                            m >> BOSS_GRUMPY & 1 ? ", Grumpy Kong beaten in Radiance" : "",
                            m >> GOLD & 1 ? ", 10,000 gold" : "", m >> L_N & 1 ? ", story finished" : "");
     }
     ach_save_commit(old_root, new_root);
     fire(pending_earlier, 1), fire(pending_now, 0);
+    if (env_on("RL_SESSION")) {   // let the queue drain, reconnecting if the pipe was not up, then send the rest
+        for (int i = 0; i < 100; i++) rl_ach_frame(), plat_sleep_ms(10);
+        rl_ach_shutdown();
+    }
     return index_state == 2 ? 0 : 1;
 }

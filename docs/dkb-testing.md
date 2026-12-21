@@ -567,6 +567,11 @@ of that layer), `finale_a` and `finale_b` when the story ends (`IsClear`), and `
 - `skills_max`: `SkillLevel` (IntArray) holds each skill's level in the order of the executable's skill type enum,
   and SkillMenuPlacement gives each of the 36 skills of the menu its top level (the length of its `LevelInfos`). Every
   skill at its top level. No player's save has it yet; on all of them no level is above its top.
+- `outfit_first`, `outfits_all`, `outfits_max`: the wardrobe shop's elements (`Shop/WardrobeShopElement.alsarc`, 85
+  outfits) against the save's BoolArray of owned outfits per category and IntArray of levels. The owned arrays are the
+  ones whose outfits' prices, levels included, add up to exactly the fossils spent (`FossilNum`: collected minus held,
+  30 currencies) on every player's save; the other BoolArray of each category does not. First: any outfit owned. All:
+  every one. Max: every `IsFortifiable` outfit at its top level (the number of `CostLvN` it has).
 - `artist_20min`: not in the save. DK Artist is the stage `SculptureSceneStage` (the title screen's + button opens it);
   the time from opening it to the next stage opened adds up over the session. The title screen opens no stage, so idle
   time there after DK Artist counts too, and the time does not carry over to the next session.
@@ -576,7 +581,10 @@ A slot's progress the session finds already in the save goes out as earned earli
 - `RL_ACH_TEST=1` turns on the library's Test Mode without the launcher; each event is also a line
   `achievements: <event>` in `logs/dkb.log`.
 - `DKB_ACH_NEW=<profile>/save/<user> dkb.exe --romfs <romfs> --probe-achievements` prints each slot's layers, its complete fossil
-  layers, Bananzas, Radiance bosses, gold, Countries, doors and Quiztone, Smashintone and treehouse gems, and the events a commit to that save would send; `DKB_ACH_OLD=<another save/user folder>` is the save it replaces.
+  layers, Bananzas, Radiance bosses, gold, Countries, doors and Quiztone, Smashintone and treehouse gems, and the events a commit to that save would send; `DKB_ACH_OLD=<another save/user folder>` is the save it replaces. With `RL_SESSION=<pipe name>` (RecompLauncher's channel, a
+  named pipe on Windows) the probe also sends those events through the library to that pipe, which tests the whole
+  channel without playing to a save commit: a copy of a finished save sent 51 events and a stand-in launcher received
+  all 51.
 
 ## Mods
 
