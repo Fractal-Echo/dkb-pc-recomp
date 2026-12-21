@@ -561,6 +561,9 @@ of that layer), `finale_a` and `finale_b` when the story ends (`IsClear`), and `
   "Smashin' Stats").
 - `rehearsals_all`: every entry of `IsClearTrial` (five, one per elder; the elders' statue event reads it). No player
   save has a rehearsal done yet, so this one is unchecked on real saves.
+- `smash_100k`: `VoxelDestruction` has a struct per terrain type (370) whose Float is the m³ of it smashed, the number
+  the Collection List's smash page shows (marks at 10,000, 50,000 and 100,000 m³). One Float at 100,000 or more. Saves
+  reach it early: a new game has 3,003 at most, the tutorial-cave save already one type at 100,000.
 - `artist_20min`: not in the save. DK Artist is the stage `SculptureSceneStage` (the title screen's + button opens it);
   the time from opening it to the next stage opened adds up over the session. The title screen opens no stage, so idle
   time there after DK Artist counts too, and the time does not carry over to the next session.

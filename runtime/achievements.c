@@ -36,6 +36,8 @@
 //   Country's one hanging gem.
 // - "IsClearTrial", a BoolArray of five (one per elder; the elders' statue event, StoneStatue.bfevfl, reads it), is
 //   taken as the Bananza Rehearsals beaten. No player save so far has done one, so only "all five" is used.
+// - "VoxelDestruction" holds a struct per terrain type (370 on 1.0.0) whose Float is the m³ of it smashed, the number
+//   the Collection List's smash page shows with its marks at 10,000, 50,000 and 100,000 m³; it stops near 100,000.
 // - DK Artist time is not in the save: it is timed from the stage opens (ach_file_opened).
 // - Rescuing Odd Rock is part of Ingot Isle and beating Void Kong part of The Junction, so those two come with leaving
 //   that layer, as layer_01_dive and layer_08_dive do.
@@ -123,11 +125,11 @@ enum { N_FOSSIL = 13, FOSSIL = 32 };
 enum { STYLE = 48, N_STYLE = 5, BOSS_POPPY = 53, BOSS_GRUMPY = 54, GOLD = 55, ODD_ROCK = 56, BOSS_VOID = 57 };
 // Progress and event bits from the challenge doors and the gems: COUNTRY + k the 2D course COUNTRIES[k] beaten,
 // TREEHOUSE the gem in DK's treehouse, RUINS every challenge course beaten, QUIZ every Quiztone's gem, SMASH every
-// Smashintone's gem, REHEARSALS every elder's Bananza Rehearsal (IsClearTrial).
-enum { COUNTRY = 18, N_COUNTRY = 4, TREEHOUSE = 22, RUINS = 23, QUIZ = 24, SMASH = 25, REHEARSALS = 26 };
+// Smashintone's gem, REHEARSALS every elder's Bananza Rehearsal (IsClearTrial), SMASH_100K 100,000 m³ of one terrain.
+enum { COUNTRY = 18, N_COUNTRY = 4, TREEHOUSE = 22, RUINS = 23, QUIZ = 24, SMASH = 25, REHEARSALS = 26, SMASH_100K = 27 };
 #define SAVE_BITS (FOSSIL_BITS | ((1ll << N_STYLE) - 1) << STYLE | 1ll << BOSS_POPPY | 1ll << BOSS_GRUMPY | 1ll << GOLD | \
                    ((1ll << N_COUNTRY) - 1) << COUNTRY | 1ll << TREEHOUSE | 1ll << RUINS | 1ll << QUIZ | 1ll << SMASH | \
-                   1ll << REHEARSALS)
+                   1ll << REHEARSALS | 1ll << SMASH_100K)
 static const char *const STYLE_EVENT[N_STYLE] = {"bananza_kong", "bananza_zebra", "bananza_ostrich", "bananza_snake",
                                                  "bananza_elephant"};
 // The four 2D challenge courses: the layer's stage and the Index of their DoorChallengeCourse, which is the course's
@@ -146,6 +148,8 @@ static Checkpoint *cps;
 static size_t ncps;
 static int fossils_in[N_FOSSIL];   // the fossils each fossil layer has
 static int ruins_in, quiz_in, smash_in;   // the challenge doors, Quiztones and Smashintones found
+static uint32_t *smashed;   // VoxelDestruction's Floats: the m³ smashed of each terrain type, sorted
+static size_t nsmashed;
 static uint32_t *radiance;          // the hashes of the guids in the Radiance Layer's stage file, sorted
 static size_t nradiance;
 static volatile int32_t index_state;   // 0 not started, 1 building, 2 built, -1 failed (no layer achievements)
@@ -230,10 +234,8 @@ static int by_value(const void *a, const void *b) {
     return x < y ? -1 : x > y;
 }
 
-// The members of the struct whose name hashes to want, in the newest GameDataList in the RomFS: (Hash, Value) pairs,
-// sorted by order (by_key or by_value); NULL if none. CheckPointList: the Bools' hashes as values; FossilList: each
-// fossil's struct; the challenge doors' struct: each door's Bool, keyed by the hash of the door's Id.
-static Pair *struct_members(uint32_t want, int (*order)(const void *, const void *), size_t *count) {
+// The newest GameDataList in the RomFS, decompressed, and its Data dictionary; NULL if none.
+static uint8_t *gdl_load(Byml *b, uint32_t *data) {
     const char *best = NULL;
     for (uint64_t i = 0; i < romfs_file_count(); i++) {
         const char *p = romfs_entry(i, NULL, NULL);
@@ -246,28 +248,90 @@ static Pair *struct_members(uint32_t want, int (*order)(const void *, const void
     uint8_t *z = best ? romfs_load(best, &zn) : NULL;
     unsigned long long raw = z ? ZSTD_getFrameContentSize(z, zn) : 0;
     uint8_t *d = z && raw && raw < (256ull << 20) ? malloc((size_t)raw) : NULL;
+    if (d && (ZSTD_decompress(d, (size_t)raw, z, zn) != raw || raw < 16 || (d[0] != 'B' && d[0] != 'Y'))) free(d), d = NULL;
+    free(z);
+    if (!d) return NULL;
+    *b = (Byml){d, (size_t)raw, d[0] == 'B', 0, 0};
+    b->keys = b32(b, 4);
+    if (get(b, b32(b, 12), "Data", data) != 0xC1) free(d), d = NULL;
+    return d;
+}
+
+// The (Hash, Value) pairs of the struct in the array structs (n entries) whose Hash is want, sorted by order; NULL if
+// none.
+static Pair *find_struct(const Byml *b, uint32_t structs, uint32_t n, uint32_t want,
+                         int (*order)(const void *, const void *), size_t *count) {
+    uint32_t el, k, v, dv, nv;
     Pair *out = NULL;
     *count = 0;
-    if (!d || ZSTD_decompress(d, (size_t)raw, z, zn) != raw || raw < 16 || (d[0] != 'B' && d[0] != 'Y')) goto done;
-    Byml b = {d, (size_t)raw, d[0] == 'B', 0, 0};
-    b.keys = b32(&b, 4);
-    uint32_t root = b32(&b, 12), data, structs, n, el, k, v, dv, nv;
-    if (get(&b, root, "Data", &data) != 0xC1 || get(&b, data, "Struct", &structs) != 0xC0 ||
-        node(&b, structs, &n) != 0xC0)
-        goto done;
     for (uint32_t i = 0; i < n; i++) {
-        if (at(&b, structs, n, i, &el) != 0xC1 || !get(&b, el, "Hash", &v) || v != want) continue;
-        if (get(&b, el, "DefaultValue", &dv) != 0xC0 || node(&b, dv, &nv) != 0xC0 ||
+        if (at(b, structs, n, i, &el) != 0xC1 || !get(b, el, "Hash", &v) || v != want) continue;
+        if (get(b, el, "DefaultValue", &dv) != 0xC0 || node(b, dv, &nv) != 0xC0 ||
             !(out = malloc(sizeof *out * (nv + 1ull))))
             break;
         for (uint32_t j = 0; j < nv; j++)
-            if (at(&b, dv, nv, j, &el) == 0xC1 && get(&b, el, "Hash", &k) && get(&b, el, "Value", &v))
+            if (at(b, dv, nv, j, &el) == 0xC1 && get(b, el, "Hash", &k) && get(b, el, "Value", &v))
                 out[(*count)++] = (Pair){k, v};
         qsort(out, *count, sizeof *out, order);
         break;
     }
+    return out;
+}
+
+// The members of the struct whose name hashes to want, in the newest GameDataList in the RomFS: (Hash, Value) pairs,
+// sorted by order (by_key or by_value); NULL if none. CheckPointList: the Bools' hashes as values; FossilList: each
+// fossil's struct; the challenge doors' struct: each door's Bool, keyed by the hash of the door's Id.
+static Pair *struct_members(uint32_t want, int (*order)(const void *, const void *), size_t *count) {
+    Byml b;
+    uint32_t data, structs, n;
+    uint8_t *d = gdl_load(&b, &data);
+    Pair *out = NULL;
+    *count = 0;
+    if (d && get(&b, data, "Struct", &structs) == 0xC0 && node(&b, structs, &n) == 0xC0)
+        out = find_struct(&b, structs, n, want, order, count);
+    free(d);
+    return out;
+}
+
+// The Floats one level down the struct want (VoxelDestruction: one struct per terrain type, whose Float is the m³
+// smashed), sorted; NULL if none.
+static uint32_t *struct_floats(uint32_t want, size_t *count) {
+    Byml b;
+    uint32_t data, structs, floats, n, nf, el, v;
+    uint8_t *d = gdl_load(&b, &data);
+    uint32_t *out = NULL, *fl = NULL;
+    size_t nsub = 0, k = 0;
+    Pair *sub = NULL;
+    *count = 0;
+    if (!d || get(&b, data, "Struct", &structs) != 0xC0 || node(&b, structs, &n) != 0xC0 ||
+        get(&b, data, "Float", &floats) != 0xC0 || node(&b, floats, &nf) != 0xC0 ||
+        !(sub = find_struct(&b, structs, n, want, by_value, &nsub)) || !(fl = malloc(4ull * nf + 4)))
+        goto done;
+    for (uint32_t i = 0; i < nf; i++)   // every Float GameDataList declares
+        if (at(&b, floats, nf, i, &el) == 0xC1 && get(&b, el, "Hash", &v)) fl[k++] = v;
+    qsort(fl, k, 4, by_u32);
+    size_t cap = 0;
+    for (uint32_t i = 0; i < n; i++) {   // one pass over the structs: those want lists as its members
+        uint32_t h, dv, nv, el2;
+        Pair key = {0, 0};
+        if (at(&b, structs, n, i, &el) != 0xC1 || !get(&b, el, "Hash", &h)) continue;
+        key.value = h;
+        if (!bsearch(&key, sub, nsub, sizeof key, by_value) || get(&b, el, "DefaultValue", &dv) != 0xC0 ||
+            node(&b, dv, &nv) != 0xC0)
+            continue;
+        for (uint32_t j = 0; j < nv; j++) {
+            if (at(&b, dv, nv, j, &el2) != 0xC1 || !get(&b, el2, "Value", &v) || !bsearch(&v, fl, k, 4, by_u32)) continue;
+            if (*count == cap) {
+                uint32_t *grown = realloc(out, 4 * (cap = cap ? cap * 2 : 512));
+                if (!grown) goto done;
+                out = grown;
+            }
+            out[(*count)++] = v;
+        }
+    }
+    if (out) qsort(out, *count, 4, by_u32);
 done:
-    free(d), free(z);
+    free(sub), free(fl), free(d);
     return out;
 }
 
@@ -377,6 +441,8 @@ static int build_index(void) {
     // On players' saves a course's door is true whenever the player has any of its gems, and every door is on a save
     // with every course done; a City Smash course beaten under the score for a gem is true with no gem.
     Pair *doors = struct_members(0x862d7315u, by_key, &ndoors);
+    free(smashed);
+    smashed = struct_floats(mmh3("VoxelDestruction", 16), &nsmashed);
     if (!flags || !nflags) {
         rt_log("achievements: no CheckPointList in GameDataList; the layer achievements stay locked");
         free(flags), free(fossils), free(doors);
@@ -438,8 +504,8 @@ static int build_index(void) {
     }
     ncps = kept;
     rt_log("achievements: %zu of the %zu checkpoints and %zu of the %zu fossils GameDataList declares found in the "
-           "layers' stages; %d challenge doors, %d Quiztones, %d Smashintones", ncheck, nflags, nfound, nfossils,
-           ruins_in, quiz_in, smash_in);
+           "layers' stages; %d challenge doors, %d Quiztones, %d Smashintones, %zu terrain types", ncheck, nflags, nfound,
+           nfossils, ruins_in, quiz_in, smash_in, nsmashed);
     return ncheck ? 2 : -1;
 }
 
@@ -496,6 +562,11 @@ static int64_t progress_of(const char *path, int got_out[3]) {
             int64_t gold;
             memcpy(&gold, b + v, 8);
             if (gold >= 10000 * 1000ll) mask |= 1ll << GOLD;
+        }
+        if (section == 4 && nsmashed && bsearch(&h, smashed, nsmashed, 4, by_u32)) {
+            float m3;
+            memcpy(&m3, &v, 4);
+            if (m3 >= 100000.0f) mask |= 1ll << SMASH_100K;
         }
         if (section || !v) continue;
         if (h == is_clear) mask |= 1ll << L_N;
@@ -564,7 +635,8 @@ static void fire(int64_t ev, int earlier) {
     static const struct { int bit; const char *name; } ONE[] = {
         {ODD_ROCK, "odd_rock_friend"}, {BOSS_VOID, "boss_void_mid"}, {BOSS_POPPY, "boss_poppy_final"},
         {BOSS_GRUMPY, "boss_grumpy_final"}, {GOLD, "gold_10000"}, {TREEHOUSE, "gem_treehouse"},
-        {RUINS, "ruins_all"}, {QUIZ, "quiz_all"}, {SMASH, "smashintone_all"}, {REHEARSALS, "rehearsals_all"}};
+        {RUINS, "ruins_all"}, {QUIZ, "quiz_all"}, {SMASH, "smashintone_all"}, {REHEARSALS, "rehearsals_all"},
+        {SMASH_100K, "smash_100k"}};
     for (size_t i = 0; i < sizeof ONE / sizeof *ONE; i++)
         if (ev >> ONE[i].bit & 1) ach_event(ONE[i].name, earlier);
 }
@@ -715,8 +787,8 @@ int probe_achievements(void) {
     ach_on = 1;
     plat_xchg32(&index_state, build_index());
     printf("probe-achievements: %zu checkpoints, fossils, doors and gems indexed from %zu stages; %d challenge doors, "
-           "%d Quiztones, %d Smashintones; fossils per layer:", ncps, sizeof STAGES / sizeof *STAGES, ruins_in, quiz_in,
-           smash_in);
+           "%d Quiztones, %d Smashintones, %zu terrain types; fossils per layer:", ncps, sizeof STAGES / sizeof *STAGES,
+           ruins_in, quiz_in, smash_in, nsmashed);
     for (int k = 0; k < N_FOSSIL; k++) printf(" %d", fossils_in[k]);
     printf("\n");
     for (int slot = 0; slot < 16; slot++) {
@@ -725,10 +797,10 @@ int probe_achievements(void) {
         int got[3];
         int64_t m = progress_of(path, got);
         if (m >= 0) printf("probe-achievements: slot %d layers 0x%05llx, fossil layers complete 0x%04llx, Bananzas 0x%02llx"
-                           ", Countries 0x%x, doors %d, Quiztone gems %d, Smashintone gems %d%s%s%s%s%s%s\n", slot,
+                           ", Countries 0x%x, doors %d, Quiztone gems %d, Smashintone gems %d%s%s%s%s%s%s%s\n", slot,
                            (unsigned long long)(m & 0x1ffff), (unsigned long long)((m & FOSSIL_BITS) >> FOSSIL),
                            (unsigned long long)(m >> STYLE & 0x1f), (unsigned)(m >> COUNTRY & 0xf), got[0], got[1],
-                           got[2], m >> TREEHOUSE & 1 ? ", treehouse gem" : "", m >> REHEARSALS & 1 ? ", every rehearsal" : "",
+                           got[2], m >> TREEHOUSE & 1 ? ", treehouse gem" : "", m >> REHEARSALS & 1 ? ", every rehearsal" : "", m >> SMASH_100K & 1 ? ", 100,000 m3 of a terrain" : "",
                            m >> BOSS_POPPY & 1 ? ", Poppy Kong beaten in Radiance" : "",
                            m >> BOSS_GRUMPY & 1 ? ", Grumpy Kong beaten in Radiance" : "",
                            m >> GOLD & 1 ? ", 10,000 gold" : "", m >> L_N & 1 ? ", story finished" : "");
