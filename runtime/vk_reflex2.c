@@ -197,6 +197,9 @@ void vk_reflex2_note_temporal(const VkTemporalIn *t, uint32_t w, uint32_t h) {
         noted.jitter[1] = t->jy;
         memcpy(noted.view, t->view, sizeof noted.view);
         memcpy(noted.proj, t->proj, sizeof noted.proj);
+        float vp[16];
+        for (int i = 0; i < 16; i++) vp[i] = (float)t->vp[i];
+        vk_scale_from_vp(vp, noted.proj);   // the wide x scale at ultrawide (#759)
     }
     plat_mutex_unlock(&nl);
 }

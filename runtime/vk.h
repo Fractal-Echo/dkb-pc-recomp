@@ -176,6 +176,8 @@ struct VkTexImage;
 int vk_gtao_record(VkCommandBuffer cb, const struct VkTexImage *color);
 void vk_gtao_release(void);
 int vk_scene_depth(uint32_t w, uint32_t h, VkImageView *zv, float proj[16]);
+// Sets proj's x and y scales to those of the view-projection vp's first two rows where they disagree (#759, vk_dlss.c).
+void vk_scale_from_vp(const float vp[16], float proj[16]);
 // The scene inputs of one frame for AMD FSR 3.1's frame interpolation (vk_fsr3fi.c), as a temporal upscaler was given
 // them (VkTemporalIn, below): depth, a sampled view of the game's depth image, and motion, a sampled view of the motion
 // vector image in render pixels (previous position minus this one, no jitter), both in GENERAL at the render size, and

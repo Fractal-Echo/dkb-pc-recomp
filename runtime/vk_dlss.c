@@ -546,6 +546,12 @@ static int init(void) {
     if (why[0]) {
         if (params && ngx_destroy) ngx_destroy(params);
         params = NULL;
+        // NGX goes down again unless Frame Warp holds the session (vk_reflex2.c shares it through vk_ngx_vk_ensure).
+        if (!vk_reflex2_wanted()) {
+            unsigned left;
+            if (ngx_vk_state == 1 && ngx_shutdown) ngx_shutdown(vk_ctx()->device, &left);
+            ngx_vk_state = 0;
+        }
         plat_mutex_unlock(&ngx_mu);
         return fail(why);
     }
@@ -869,15 +875,15 @@ int vk_dlss_scene_draw(const VkExec *ex) {
 // disagree: in the wardrobe at an ultrawide output they keep a 16:9 x scale while the draws use the wide one, and the
 // occlusion built from them showed offset, narrower copies of the characters (#759). Gameplay's rows agree (the #450
 // dump: row 0 of the view-projection has length 1.358, P00 1.358), so this changes nothing there.
-static void scale_from_vp(const float cam[44], float proj[16]) {
+void vk_scale_from_vp(const float vp[16], float proj[16]) {
     static int told;
     for (int r = 0; r < 2; r++) {
-        const float *v = cam + 12 + 4 * r;
+        const float *v = vp + 4 * r;
         float len2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2], off = proj[4 * r + 2], s2 = len2 - off * off;
         float *p = &proj[5 * r], s = s2 > 0 ? sqrtf(s2) : 0;
         if (s > 1e-4f && fabsf(fabsf(*p) / s - 1) > 0.01f) {
-            if (!told++) rt_log("ao: the camera block's projection row %d scale %.4f differs from its view-projection's "
-                                "%.4f; the occlusion takes the view-projection's", r, fabsf(*p), s);
+            if (!told++) rt_log("vk: the camera block's projection row %d scale %.4f differs from its view-projection's "
+                                "%.4f; the occlusion and Frame Warp take the view-projection's", r, fabsf(*p), s);
             *p = copysignf(s, *p);
         }
     }
@@ -893,7 +899,7 @@ int vk_scene_depth(uint32_t w, uint32_t h, VkImageView *zv, float proj[16]) {
     if (ok) {
         *zv = vk_exec_target_view(&S.z, S.zfmt, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_DEPTH_BIT, S.zlevel, S.zlayer, 1, 0);
         memcpy(proj, S.cam + 28, 16 * sizeof *proj);
-        scale_from_vp(S.cam, proj);
+        vk_scale_from_vp(S.cam + 12, proj);
         ok = *zv != VK_NULL_HANDLE;
     }
     if (!vk_temporal_wanted() && !vk_reflex2_wanted()) S.have = 0;
@@ -1174,6 +1180,7 @@ int vk_dlss_take_scene_for_reflex2(VkReflex2Inputs *out) {
             out->render_h = S.z.height;
             memcpy(out->view, S.cam, sizeof out->view);
             memcpy(out->proj, S.cam + 28, sizeof out->proj);
+            vk_scale_from_vp(S.cam + 12, out->proj);   // the wide x scale at ultrawide (#759)
         } else {
             ok = 0;
         }

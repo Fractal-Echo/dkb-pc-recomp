@@ -1020,15 +1020,14 @@ static void tab_display(float scale) {
         if (vk_antilag_available()) opt_toggle("DKB_ANTILAG", UI_MENU_ANTILAG, UI_MENU_ANTILAG_DESC);   // vk_antilag.c
         if (vk_reflex_available()) {   // vk_reflex.c
             static const UiTextId reflex[] = {UI_MENU_OFF, UI_MENU_REFLEX_ON, UI_MENU_REFLEX_BOOST};
+            // Choosing Reflex 1 turns Frame Warp off, and only when it is on, so dkb.ini gains no reflex2 line.
             if (opt_choice("DKB_REFLEX", UI_MENU_REFLEX, reflex, 3, UI_MENU_REFLEX_DESC) &&
-                strcmp(cfg_value("DKB_REFLEX"), "0"))
+                strcmp(cfg_value("DKB_REFLEX"), "0") && cfg_bool("DKB_REFLEX2"))
                 cfg_set("DKB_REFLEX2", "0");
         }
-        if (vk_reflex2_available()) {   // vk_reflex2.c
-            if (opt_toggle("DKB_REFLEX2", UI_MENU_REFLEX2, UI_MENU_REFLEX2_DESC) &&
-                strcmp(cfg_value("DKB_REFLEX2"), "0"))
-                cfg_set("DKB_REFLEX", "0");
-        }
+        // Reflex 1 keeps its setting: vk_reflex.c wanted_mode steps it aside only while Frame Warp can run, so a
+        // session whose NGX extensions came up without Frame Warp keeps Reflex 1 until the restart.
+        if (vk_reflex2_available()) opt_toggle("DKB_REFLEX2", UI_MENU_REFLEX2, UI_MENU_REFLEX2_DESC);   // vk_reflex2.c
         rows_frame_gen();
     }
     if (!rt_game_version && settings_section(UI_MENU_ULTRAWIDE, "ultrawide")) {
