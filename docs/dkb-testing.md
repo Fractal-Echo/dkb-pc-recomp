@@ -564,6 +564,9 @@ of that layer), `finale_a` and `finale_b` when the story ends (`IsClear`), and `
 - `smash_100k`: `VoxelDestruction` has a struct per terrain type (370) whose Float is the m³ of it smashed, the number
   the Collection List's smash page shows (marks at 10,000, 50,000 and 100,000 m³). One Float at 100,000 or more. The struct's second Int is the mark reached (-1 below 10,000, then 0, 1, 2), which agrees with the Float on every save. Saves
   reach it early: a new game has 3,003 at most, the tutorial-cave save already one type at 100,000.
+- `skills_max`: `SkillLevel` (IntArray) holds each skill's level in the order of the executable's skill type enum,
+  and SkillMenuPlacement gives each of the 36 skills of the menu its top level (the length of its `LevelInfos`). Every
+  skill at its top level. No player's save has it yet; on all of them no level is above its top.
 - `artist_20min`: not in the save. DK Artist is the stage `SculptureSceneStage` (the title screen's + button opens it);
   the time from opening it to the next stage opened adds up over the session. The title screen opens no stage, so idle
   time there after DK Artist counts too, and the time does not carry over to the next session.

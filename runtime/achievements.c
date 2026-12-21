@@ -38,6 +38,9 @@
 //   taken as the Bananza Rehearsals beaten. No player save so far has done one, so only "all five" is used.
 // - "VoxelDestruction" holds a struct per terrain type (370 on 1.0.0) whose Float is the m³ of it smashed, the number
 //   the Collection List's smash page shows with its marks at 10,000, 50,000 and 100,000 m³; it stops near 100,000.
+// - "SkillLevel", an IntArray, is the level of each skill in the order of the executable's skill type enum (SKILLS).
+//   Each skill's top level is the length of its LevelInfos in SkillMenuPlacement; on players' saves no entry is above
+//   it and many sit at it.
 // - DK Artist time is not in the save: it is timed from the stage opens (ach_file_opened).
 // - Rescuing Odd Rock is part of Ingot Isle and beating Void Kong part of The Junction, so those two come with leaving
 //   that layer, as layer_01_dive and layer_08_dive do.
@@ -125,11 +128,13 @@ enum { N_FOSSIL = 13, FOSSIL = 32 };
 enum { STYLE = 48, N_STYLE = 5, BOSS_POPPY = 53, BOSS_GRUMPY = 54, GOLD = 55, ODD_ROCK = 56, BOSS_VOID = 57 };
 // Progress and event bits from the challenge doors and the gems: COUNTRY + k the 2D course COUNTRIES[k] beaten,
 // TREEHOUSE the gem in DK's treehouse, RUINS every challenge course beaten, QUIZ every Quiztone's gem, SMASH every
-// Smashintone's gem, REHEARSALS every elder's Bananza Rehearsal (IsClearTrial), SMASH_100K 100,000 m³ of one terrain.
-enum { COUNTRY = 18, N_COUNTRY = 4, TREEHOUSE = 22, RUINS = 23, QUIZ = 24, SMASH = 25, REHEARSALS = 26, SMASH_100K = 27 };
+// Smashintone's gem, REHEARSALS every elder's Bananza Rehearsal (IsClearTrial), SMASH_100K 100,000 m³ of one terrain,
+// SKILLS every skill of the skill menu at its top level.
+enum { COUNTRY = 18, N_COUNTRY = 4, TREEHOUSE = 22, RUINS = 23, QUIZ = 24, SMASH = 25, REHEARSALS = 26, SMASH_100K = 27,
+       SKILLS = 28 };
 #define SAVE_BITS (FOSSIL_BITS | ((1ll << N_STYLE) - 1) << STYLE | 1ll << BOSS_POPPY | 1ll << BOSS_GRUMPY | 1ll << GOLD | \
                    ((1ll << N_COUNTRY) - 1) << COUNTRY | 1ll << TREEHOUSE | 1ll << RUINS | 1ll << QUIZ | 1ll << SMASH | \
-                   1ll << REHEARSALS | 1ll << SMASH_100K)
+                   1ll << REHEARSALS | 1ll << SMASH_100K | 1ll << SKILLS)
 static const char *const STYLE_EVENT[N_STYLE] = {"bananza_kong", "bananza_zebra", "bananza_ostrich", "bananza_snake",
                                                  "bananza_elephant"};
 // The four 2D challenge courses: the layer's stage and the Index of their DoorChallengeCourse, which is the course's
@@ -150,6 +155,18 @@ static int fossils_in[N_FOSSIL];   // the fossils each fossil layer has
 static int ruins_in, quiz_in, smash_in;   // the challenge doors, Quiztones and Smashintones found
 static uint32_t *smashed;   // VoxelDestruction's Floats: the m³ smashed of each terrain type, sorted
 static size_t nsmashed;
+// SkillLevel's entries: the names of the game's skill type enum, in the order main's data lists them.
+static const char *const SKILL_NAME[] = {
+    "None", "MaxHP", "MaxLifeBottle", "PunchPower", "SpinJump", "FragmentJumpDownAttack", "HandSlapBlowFragment",
+    "StyleMaxTime", "DrummingTime", "MaxAdrenalineBottle", "HandSlapItemGetArea", "HandSlapSonarRange",
+    "FragmentBoardTime", "SkateboardOnWater", "KongChargePunch", "KongChargeTime", "KongChargeSuperArmor", "KongGolden",
+    "ZebraBrakeAttack", "ZebraChargeDash", "ZebraSwingSpinAttack", "ZebraSwingSpinShoot", "ZebraGolden", "OstrichGlider",
+    "OstrichFlapSpeed", "OstrichEggBomb", "OstrichGolden", "ElephantMaxFragment", "ElephantVacuumTime",
+    "ElephantVacuumRange", "ElephantStockTime", "ElephantGolden", "SnakeChargeBlast", "SnakeSlowTime",
+    "SnakeChargeJumpInAir", "SnakeDownPunch", "SnakeGolden"};
+enum { N_SKILL = sizeof SKILL_NAME / sizeof *SKILL_NAME };
+static uint32_t skill_top[N_SKILL];   // each skill's top level in the skill menu; 0 for None
+static int skills_in;                 // the skills SkillMenuPlacement gave a top level
 static uint32_t *radiance;          // the hashes of the guids in the Radiance Layer's stage file, sorted
 static size_t nradiance;
 static volatile int32_t index_state;   // 0 not started, 1 building, 2 built, -1 failed (no layer achievements)
@@ -435,6 +452,29 @@ static uint8_t *load_stage(const char *path, size_t *size) {
 // FossilList struct GameDataList declares. The stage files hold the guids of every object, so an unchecked guid could
 // share its hash with an unrelated flag (three do on 1.0.0). Then the challenge doors, the Quiztones' and Smashintones'
 // gems and the treehouse gem, from the objects themselves. 2 when built, -1 when there is nothing to go by.
+// Each skill's top level: the number of LevelInfos its cell in SkillMenuPlacement lists.
+static void load_skills(void) {
+    uint64_t n = 0;
+    uint8_t *d = romfs_load("System/CombinationDataTableData/SkillMenuPlacement.pp__CombinationDataTableData.bgyml", &n);
+    memset(skill_top, 0, sizeof skill_top), skills_in = 0;
+    if (d && n >= 16 && ((d[0] == 'Y' && d[1] == 'B') || (d[0] == 'B' && d[1] == 'Y'))) {
+        Byml b = {d, (size_t)n, d[0] == 'B', 0, 0};
+        uint32_t c, cells, nc, el, levels, nl;
+        b.keys = b32(&b, 4), b.strs = b32(&b, 8);
+        if (node(&b, b.keys, &c) == 0xC2 && node(&b, b.strs, &c) == 0xC2 &&
+            get(&b, b32(&b, 12), "CellList", &cells) == 0xC1 && node(&b, cells, &nc) == 0xC1)
+            for (uint32_t i = 0; i < nc && (size_t)cells + 12 + 8ull * i <= n; i++) {
+                if (d[cells + 7 + 8 * i] != 0xC1) continue;
+                el = b32(&b, (size_t)cells + 8 + 8ull * i);
+                const char *type = get_str(&b, el, "SkillType");
+                if (!type || get(&b, el, "LevelInfos", &levels) != 0xC0 || node(&b, levels, &nl) != 0xC0 || !nl) continue;
+                for (int k = 1; k < N_SKILL; k++)
+                    if (!skill_top[k] && !strcmp(type, SKILL_NAME[k])) skill_top[k] = nl, skills_in++;
+            }
+    }
+    free(d);
+}
+
 static int build_index(void) {
     size_t nflags = 0, nfossils = 0, ndoors = 0, cap = 0;
     Pair *flags = struct_members(mmh3("CheckPointList", 14), by_value, &nflags);
@@ -444,6 +484,7 @@ static int build_index(void) {
     // On players' saves a course's door is true whenever the player has any of its gems, and every door is on a save
     // with every course done; a City Smash course beaten under the score for a gem is true with no gem.
     Pair *doors = struct_members(0x862d7315u, by_key, &ndoors);
+    load_skills();
     free(smashed);
     smashed = struct_floats(mmh3("VoxelDestruction", 16), &nsmashed);
     if (!flags || !nflags) {
@@ -512,8 +553,8 @@ static int build_index(void) {
     ncps = kept;
     if (missing) ruins_in = quiz_in = smash_in = 0;
     rt_log("achievements: %zu of the %zu checkpoints and %zu of the %zu fossils GameDataList declares found in the "
-           "layers' stages; %d challenge doors, %d Quiztones, %d Smashintones, %zu terrain types", ncheck, nflags, nfound,
-           nfossils, ruins_in, quiz_in, smash_in, nsmashed);
+           "layers' stages; %d challenge doors, %d Quiztones, %d Smashintones, %zu terrain types, %d skills", ncheck, nflags,
+           nfound, nfossils, ruins_in, quiz_in, smash_in, nsmashed, skills_in);
     return ncheck ? 2 : -1;
 }
 
@@ -538,7 +579,7 @@ static int64_t progress_of(const char *path, int got_out[3]) {
     memcpy(&magic, b, 4), memcpy(&end, b + 8, 4);
     if (magic != 0x01020304u || end < 0x28 || end > n) goto done;
     const uint32_t is_clear = mmh3("IsClear", 7), style = mmh3("PlayerStyle", 11), boss = mmh3("Boss", 4),
-                   money = mmh3("Money", 5), trials = mmh3("IsClearTrial", 12);
+                   money = mmh3("Money", 5), trials = mmh3("IsClearTrial", 12), skill = mmh3("SkillLevel", 10);
     int got[N_FOSSIL] = {0}, section = 0, ruins = 0, quiz = 0, smash = 0;
     mask = 0;
     for (uint32_t o = 0x28; o + 8 <= end; o += 8) {
@@ -557,6 +598,14 @@ static int64_t progress_of(const char *path, int got_out[3]) {
             uint32_t k = 0;
             while (k < count && v + 4 + k / 8 < n && b[v + 4 + k / 8] >> (k % 8) & 1) k++;
             if (count && k == count) mask |= 1ll << REHEARSALS;
+        } else if (section == 3 && h == skill && v <= n - 4 && skills_in == N_SKILL - 1) {   // the whole skill tree
+            memcpy(&count, b + v, 4);
+            int k = 1;
+            for (int32_t level; k < N_SKILL && (uint32_t)k < count && v + 8 + 4ull * k <= n; k++) {
+                memcpy(&level, b + v + 4 + 4 * k, 4);
+                if (level < 0 || (uint32_t)level < skill_top[k]) break;
+            }
+            if (k == N_SKILL) mask |= 1ll << SKILLS;
         } else if (section == 17 && h == boss && v <= n - 4) {
             memcpy(&count, b + v, 4);
             for (uint32_t k = 0; k < count && v + 4 + 64ull * (k + 1) <= n; k++) {
@@ -644,7 +693,7 @@ static void fire(int64_t ev, int earlier) {
         {ODD_ROCK, "odd_rock_friend"}, {BOSS_VOID, "boss_void_mid"}, {BOSS_POPPY, "boss_poppy_final"},
         {BOSS_GRUMPY, "boss_grumpy_final"}, {GOLD, "gold_10000"}, {TREEHOUSE, "gem_treehouse"},
         {RUINS, "ruins_all"}, {QUIZ, "quiz_all"}, {SMASH, "smashintone_all"}, {REHEARSALS, "rehearsals_all"},
-        {SMASH_100K, "smash_100k"}};
+        {SMASH_100K, "smash_100k"}, {SKILLS, "skills_max"}};
     for (size_t i = 0; i < sizeof ONE / sizeof *ONE; i++)
         if (ev >> ONE[i].bit & 1) ach_event(ONE[i].name, earlier);
 }
@@ -749,7 +798,7 @@ int ach_selftest(void) {
         {L(L_LAGOON) | FOSSIL_BITS, L(L_INGOT) | FOSSIL_BITS | L(ODD_ROCK)},   // every fossil
         {L(L_INGOT) | L(STYLE) | L(GOLD), L(STYLE) | L(GOLD)},   // the save's own bits pass through as they are
         {L(L_LAGOON) | (SAVE_BITS & ~FOSSIL_BITS), L(L_INGOT) | L(ODD_ROCK) | (SAVE_BITS & ~FOSSIL_BITS)},
-        {L(L_INGOT) | L(COUNTRY + 3) | L(RUINS) | L(REHEARSALS), L(COUNTRY + 3) | L(RUINS) | L(REHEARSALS)},   // not counted as layers past Ingot Isle
+        {L(L_INGOT) | L(COUNTRY + 3) | L(RUINS) | L(REHEARSALS) | L(SKILLS), L(COUNTRY + 3) | L(RUINS) | L(REHEARSALS) | L(SKILLS)},   // not counted as layers past Ingot Isle
 #undef L
     };
     int fails = 0;
@@ -797,8 +846,8 @@ int probe_achievements(void) {
     ach_on = 1;
     plat_xchg32(&index_state, build_index());
     printf("probe-achievements: %zu checkpoints, fossils, doors and gems indexed from %zu stages; %d challenge doors, "
-           "%d Quiztones, %d Smashintones, %zu terrain types; fossils per layer:", ncps, sizeof STAGES / sizeof *STAGES,
-           ruins_in, quiz_in, smash_in, nsmashed);
+           "%d Quiztones, %d Smashintones, %zu terrain types, %d skills; fossils per layer:", ncps,
+           sizeof STAGES / sizeof *STAGES, ruins_in, quiz_in, smash_in, nsmashed, skills_in);
     for (int k = 0; k < N_FOSSIL; k++) printf(" %d", fossils_in[k]);
     printf("\n");
     for (int slot = 0; slot < 16; slot++) {
@@ -807,10 +856,10 @@ int probe_achievements(void) {
         int got[3];
         int64_t m = progress_of(path, got);
         if (m >= 0) printf("probe-achievements: slot %d layers 0x%05llx, fossil layers complete 0x%04llx, Bananzas 0x%02llx"
-                           ", Countries 0x%x, doors %d, Quiztone gems %d, Smashintone gems %d%s%s%s%s%s%s%s\n", slot,
+                           ", Countries 0x%x, doors %d, Quiztone gems %d, Smashintone gems %d%s%s%s%s%s%s%s%s\n", slot,
                            (unsigned long long)(m & 0x1ffff), (unsigned long long)((m & FOSSIL_BITS) >> FOSSIL),
                            (unsigned long long)(m >> STYLE & 0x1f), (unsigned)(m >> COUNTRY & 0xf), got[0], got[1],
-                           got[2], m >> TREEHOUSE & 1 ? ", treehouse gem" : "", m >> REHEARSALS & 1 ? ", every rehearsal" : "", m >> SMASH_100K & 1 ? ", 100,000 m3 of a terrain" : "",
+                           got[2], m >> TREEHOUSE & 1 ? ", treehouse gem" : "", m >> REHEARSALS & 1 ? ", every rehearsal" : "", m >> SMASH_100K & 1 ? ", 100,000 m3 of a terrain" : "", m >> SKILLS & 1 ? ", skill tree maxed" : "",
                            m >> BOSS_POPPY & 1 ? ", Poppy Kong beaten in Radiance" : "",
                            m >> BOSS_GRUMPY & 1 ? ", Grumpy Kong beaten in Radiance" : "",
                            m >> GOLD & 1 ? ", 10,000 gold" : "", m >> L_N & 1 ? ", story finished" : "");
