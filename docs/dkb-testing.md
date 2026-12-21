@@ -559,6 +559,11 @@ of that layer), `finale_a` and `finale_b` when the story ends (`IsClear`), and `
   treehouse gem is Nostalgia Country's hanging gem (`BananamondSubHang`, hint "Treasured Memories"); each Quiztone
   (`Npc2VoxelQuizChan`, 7) and Smashintone (`Npc2VoxelBreakAchievement`, 14) links the gem it gives ("Quiz Master",
   "Smashin' Stats").
+- `rehearsals_all`: every entry of `IsClearTrial` (five, one per elder; the elders' statue event reads it). No player
+  save has a rehearsal done yet, so this one is unchecked on real saves.
+- `artist_20min`: not in the save. DK Artist is the stage `SculptureSceneStage` (the title screen's + button opens it);
+  the time from opening it to the next stage opened adds up over the session. The title screen opens no stage, so idle
+  time there after DK Artist counts too, and the time does not carry over to the next session.
 
 A slot's progress the session finds already in the save goes out as earned earlier.
 

@@ -120,6 +120,7 @@ static void rec_note_open(const char *path);
 void input_file_opened(const char *path) {
     rec_note_open(path);
     dkb_map_file_opened(path);
+    ach_file_opened(path);
     const char *want = __atomic_load_n(&wait_file, __ATOMIC_ACQUIRE);
     if (want && path && strstr(path, want)) plat_xchg32(&wait_file_hit, 1);
 }

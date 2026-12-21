@@ -91,6 +91,7 @@ void ach_init(void);
 void ach_frame(void);
 void ach_event(const char *name, int earlier);
 void ach_save_commit(const char *old_root, const char *new_root);   // fs_host.c save_commit_locked
+void ach_file_opened(const char *path);   // input.c input_file_opened: a stage opening times DK Artist
 int probe_achievements(void);   // --probe-achievements
 int ach_selftest(void);         // the event rules, for --selftest; returns the failures
 void perf_summary_flush(void);                  // prints the frame-time summary of the running period (exit); the 60 s lines come from perf_present

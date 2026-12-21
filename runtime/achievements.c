@@ -34,6 +34,9 @@
 // - Each gem is a struct "BananamondList.<guid>" (the gem object's Guid) whose Bool IsBroken turns true once the player
 //   has it. Each Quiztone and Smashintone names the gem it gives in its Links; the gem in DK's treehouse is Nostalgia
 //   Country's one hanging gem.
+// - "IsClearTrial", a BoolArray of five (one per elder; the elders' statue event, StoneStatue.bfevfl, reads it), is
+//   taken as the Bananza Rehearsals beaten. No player save so far has done one, so only "all five" is used.
+// - DK Artist time is not in the save: it is timed from the stage opens (ach_file_opened).
 // - Rescuing Odd Rock is part of Ingot Isle and beating Void Kong part of The Junction, so those two come with leaving
 //   that layer, as layer_01_dive and layer_08_dive do.
 // Value types follow the Bool section in Tears of the Kingdom's order, each started by a pair with hash 0: BoolArray is
@@ -120,10 +123,11 @@ enum { N_FOSSIL = 13, FOSSIL = 32 };
 enum { STYLE = 48, N_STYLE = 5, BOSS_POPPY = 53, BOSS_GRUMPY = 54, GOLD = 55, ODD_ROCK = 56, BOSS_VOID = 57 };
 // Progress and event bits from the challenge doors and the gems: COUNTRY + k the 2D course COUNTRIES[k] beaten,
 // TREEHOUSE the gem in DK's treehouse, RUINS every challenge course beaten, QUIZ every Quiztone's gem, SMASH every
-// Smashintone's gem.
-enum { COUNTRY = 18, N_COUNTRY = 4, TREEHOUSE = 22, RUINS = 23, QUIZ = 24, SMASH = 25 };
+// Smashintone's gem, REHEARSALS every elder's Bananza Rehearsal (IsClearTrial).
+enum { COUNTRY = 18, N_COUNTRY = 4, TREEHOUSE = 22, RUINS = 23, QUIZ = 24, SMASH = 25, REHEARSALS = 26 };
 #define SAVE_BITS (FOSSIL_BITS | ((1ll << N_STYLE) - 1) << STYLE | 1ll << BOSS_POPPY | 1ll << BOSS_GRUMPY | 1ll << GOLD | \
-                   ((1ll << N_COUNTRY) - 1) << COUNTRY | 1ll << TREEHOUSE | 1ll << RUINS | 1ll << QUIZ | 1ll << SMASH)
+                   ((1ll << N_COUNTRY) - 1) << COUNTRY | 1ll << TREEHOUSE | 1ll << RUINS | 1ll << QUIZ | 1ll << SMASH | \
+                   1ll << REHEARSALS)
 static const char *const STYLE_EVENT[N_STYLE] = {"bananza_kong", "bananza_zebra", "bananza_ostrich", "bananza_snake",
                                                  "bananza_elephant"};
 // The four 2D challenge courses: the layer's stage and the Index of their DoorChallengeCourse, which is the course's
@@ -460,7 +464,7 @@ static int64_t progress_of(const char *path, int got_out[3]) {
     memcpy(&magic, b, 4), memcpy(&end, b + 8, 4);
     if (magic != 0x01020304u || end < 0x28 || end > n) goto done;
     const uint32_t is_clear = mmh3("IsClear", 7), style = mmh3("PlayerStyle", 11), boss = mmh3("Boss", 4),
-                   money = mmh3("Money", 5);
+                   money = mmh3("Money", 5), trials = mmh3("IsClearTrial", 12);
     int got[N_FOSSIL] = {0}, section = 0, ruins = 0, quiz = 0, smash = 0;
     mask = 0;
     for (uint32_t o = 0x28; o + 8 <= end; o += 8) {
@@ -474,6 +478,11 @@ static int64_t progress_of(const char *path, int got_out[3]) {
             memcpy(&count, b + v, 4);
             for (uint32_t k = 0; k < N_STYLE && k < count && v + 4 + k / 8 < n; k++)
                 if (b[v + 4 + k / 8] >> (k % 8) & 1) mask |= 1ll << (STYLE + k);
+        } else if (section == 1 && h == trials && v <= n - 4) {   // the five elders' rehearsals, all of them
+            memcpy(&count, b + v, 4);
+            uint32_t k = 0;
+            while (k < count && v + 4 + k / 8 < n && b[v + 4 + k / 8] >> (k % 8) & 1) k++;
+            if (count && k == count) mask |= 1ll << REHEARSALS;
         } else if (section == 17 && h == boss && v <= n - 4) {
             memcpy(&count, b + v, 4);
             for (uint32_t k = 0; k < count && v + 4 + 64ull * (k + 1) <= n; k++) {
@@ -555,14 +564,44 @@ static void fire(int64_t ev, int earlier) {
     static const struct { int bit; const char *name; } ONE[] = {
         {ODD_ROCK, "odd_rock_friend"}, {BOSS_VOID, "boss_void_mid"}, {BOSS_POPPY, "boss_poppy_final"},
         {BOSS_GRUMPY, "boss_grumpy_final"}, {GOLD, "gold_10000"}, {TREEHOUSE, "gem_treehouse"},
-        {RUINS, "ruins_all"}, {QUIZ, "quiz_all"}, {SMASH, "smashintone_all"}};
+        {RUINS, "ruins_all"}, {QUIZ, "quiz_all"}, {SMASH, "smashintone_all"}, {REHEARSALS, "rehearsals_all"}};
     for (size_t i = 0; i < sizeof ONE / sizeof *ONE; i++)
         if (ev >> ONE[i].bit & 1) ach_event(ONE[i].name, earlier);
 }
 
+// DK Artist is its own stage, StageData/SculptureSceneStage (the title screen's + button opens it; checked on 1.0.0):
+// the time from opening it to the next stage opened is time in DK Artist, added up over the session for artist_20min.
+// ponytail: the title screen opens no stage, so time idle there after leaving DK Artist counts until a game loads, and
+// a session's time is not kept for the next one; a per-player total in a file would fix the second.
+enum { ARTIST_MS = 20 * 60 * 1000 };
+static int64_t artist_since, artist_total;   // ms of plat_now_ms; since is 0 outside DK Artist
+
+static void artist_note(const char *path, int64_t now) {
+    if (!path || !strstr(path, "StageData/") || !strstr(path, ".alsarc")) return;
+    int in = strstr(path, "/SculptureSceneStage.") != NULL;
+    int64_t since = __atomic_load_n(&artist_since, __ATOMIC_ACQUIRE);
+    if (since && !in) {
+        __atomic_fetch_add(&artist_total, now - since, __ATOMIC_SEQ_CST);
+        __atomic_store_n(&artist_since, 0, __ATOMIC_RELEASE);
+    } else if (!since && in) {
+        __atomic_store_n(&artist_since, now ? now : 1, __ATOMIC_RELEASE);
+    }
+}
+
+// The time in DK Artist so far, at now.
+static int64_t artist_ms(int64_t now) {
+    int64_t since = __atomic_load_n(&artist_since, __ATOMIC_ACQUIRE);
+    return __atomic_load_n(&artist_total, __ATOMIC_ACQUIRE) + (since ? now - since : 0);
+}
+
+// Every file open (input.c input_file_opened, the game's file-open thread).
+void ach_file_opened(const char *path) { artist_note(path, (int64_t)plat_now_ms()); }
+
 void ach_frame(void) {
     rl_ach_frame();
     if (!ach_on) return;
+    static int artist_sent;
+    if (!artist_sent && artist_ms((int64_t)plat_now_ms()) >= ARTIST_MS) artist_sent = 1, ach_event("artist_20min", 0);
     if (!index_state && plat_cas32(&index_state, 1, 0) == 0 && !plat_thread_spawn(index_thread, NULL, "ach-index", 0))
         plat_xchg32(&index_state, -1);
     int64_t earlier = __atomic_exchange_n(&pending_earlier, 0, __ATOMIC_SEQ_CST);
@@ -628,7 +667,7 @@ int ach_selftest(void) {
         {L(L_LAGOON) | FOSSIL_BITS, L(L_INGOT) | FOSSIL_BITS | L(ODD_ROCK)},   // every fossil
         {L(L_INGOT) | L(STYLE) | L(GOLD), L(STYLE) | L(GOLD)},   // the save's own bits pass through as they are
         {L(L_LAGOON) | (SAVE_BITS & ~FOSSIL_BITS), L(L_INGOT) | L(ODD_ROCK) | (SAVE_BITS & ~FOSSIL_BITS)},
-        {L(L_INGOT) | L(COUNTRY + 3) | L(RUINS), L(COUNTRY + 3) | L(RUINS)},   // not counted as layers past Ingot Isle
+        {L(L_INGOT) | L(COUNTRY + 3) | L(RUINS) | L(REHEARSALS), L(COUNTRY + 3) | L(RUINS) | L(REHEARSALS)},   // not counted as layers past Ingot Isle
 #undef L
     };
     int fails = 0;
@@ -638,6 +677,23 @@ int ach_selftest(void) {
             printf("achievements: events_of(0x%llx) = 0x%llx, want 0x%llx\n", (unsigned long long)T[i].mask,
                    (unsigned long long)events_of(T[i].mask), (unsigned long long)T[i].events);
         }
+    // DK Artist's time: 15 minutes, a level, then 6 more minutes in it.
+    int64_t keep_since = artist_since, keep_total = artist_total;
+    artist_since = artist_total = 0;
+    artist_note("content:/StageData/SculptureSceneStage.alsarc.zs", 1000);
+    artist_note("content:/StageData/SculptureSceneStage.alsarc.zs", 2000);   // the same stage again: still from 1000
+    int64_t a = artist_ms(1000 + 15 * 60000);
+    artist_note("content:/StageData/LakeLevelStage.alsarc.zs", 1000 + 15 * 60000);
+    int64_t b = artist_ms(1000 + 60 * 60000);
+    artist_note("content:/Layout/TitleLogo.Nin_Ounce_NVN2.blarc.zs", 1000 + 61 * 60000);   // not a stage
+    artist_note("content:/StageData/SculptureSceneStage.alsarc.zs", 1000 + 61 * 60000);
+    int64_t c = artist_ms(1000 + 67 * 60000);
+    if (a != 15 * 60000 || b != 15 * 60000 || c != 21 * 60000 || c < ARTIST_MS) {
+        fails++;
+        printf("achievements: DK Artist time %lld, %lld, %lld ms, want 15, 15 and 21 minutes\n", (long long)a,
+               (long long)b, (long long)c);
+    }
+    artist_since = keep_since, artist_total = keep_total;
     return fails;
 }
 
@@ -669,10 +725,10 @@ int probe_achievements(void) {
         int got[3];
         int64_t m = progress_of(path, got);
         if (m >= 0) printf("probe-achievements: slot %d layers 0x%05llx, fossil layers complete 0x%04llx, Bananzas 0x%02llx"
-                           ", Countries 0x%x, doors %d, Quiztone gems %d, Smashintone gems %d%s%s%s%s%s\n", slot,
+                           ", Countries 0x%x, doors %d, Quiztone gems %d, Smashintone gems %d%s%s%s%s%s%s\n", slot,
                            (unsigned long long)(m & 0x1ffff), (unsigned long long)((m & FOSSIL_BITS) >> FOSSIL),
                            (unsigned long long)(m >> STYLE & 0x1f), (unsigned)(m >> COUNTRY & 0xf), got[0], got[1],
-                           got[2], m >> TREEHOUSE & 1 ? ", treehouse gem" : "",
+                           got[2], m >> TREEHOUSE & 1 ? ", treehouse gem" : "", m >> REHEARSALS & 1 ? ", every rehearsal" : "",
                            m >> BOSS_POPPY & 1 ? ", Poppy Kong beaten in Radiance" : "",
                            m >> BOSS_GRUMPY & 1 ? ", Grumpy Kong beaten in Radiance" : "",
                            m >> GOLD & 1 ? ", 10,000 gold" : "", m >> L_N & 1 ? ", story finished" : "");
