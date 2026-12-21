@@ -12,6 +12,7 @@ import copy
 import importlib.util
 import json
 import os
+import platform
 import sys
 import shutil
 import signal
@@ -979,7 +980,8 @@ class Check(Step):
                 command += ['-I', homebrew]
         if ctx.layout.sysroot:
             # The release's clang has no system headers of its own: build against the sysroot, as the game does (#293)
-            command += ['--target=x86_64-linux-gnu', f'--sysroot={ctx.layout.sysroot}']
+            triple = 'aarch64-linux-gnu' if platform.machine().lower() in ('aarch64', 'arm64') else 'x86_64-linux-gnu'
+            command += [f'--target={triple}', f'--sysroot={ctx.layout.sysroot}']
         run_tool(ctx, self.id, command)
         result = subprocess.run([str(exe)], capture_output=True, text=True)
         try:

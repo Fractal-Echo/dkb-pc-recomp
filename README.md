@@ -36,7 +36,7 @@ ambient occlusion, macOS and the Steam Deck. 0.7.0 (12 December) brought ambient
 Minimal HUD, NVIDIA Reflex, a choice of DLSS model, DLSS on Linux, AMD's machine-learning frame generation on Linux,
 music volume, more game languages, and the RomFS read straight from your `.nup` files. The [latest release](https://github.com/Lucas-blip-png/dkb-pc-recomp/releases/latest) carries
 `DKB-Launcher.exe`, one small Windows file that installs the build tools, builds the game from your own dump (`.nup`,
-`.nx` or folders) and updates in place with one click. It also has the setup zip, a Linux AppImage, and a
+`.nx` or folders) and updates in place with one click. It also has the setup zip, Linux AppImages (x86-64 and AArch64), and a
 macOS preview: [docs/installer.md](docs/installer.md).
 
 New in 0.7.0:
@@ -267,7 +267,9 @@ and updates").
 
 **Linux?** Preview. The release page carries `DKB-Setup-<version>-linux-x86_64.tar.gz`: the sources and a setup script, not a
 binary. You install the system packages and it builds the game from your dump. The build from source is verified on AMD
-and NVIDIA GPUs ([docs/installer.md](docs/installer.md), "Bananza Linux and macOS packages").
+and NVIDIA GPUs ([docs/installer.md](docs/installer.md), "Bananza Linux and macOS packages"). The same package, and
+`DKB-Setup-<version>-aarch64.AppImage`, build the game on AArch64 Linux too: verified on an M4 Max under Arch Linux ARM
+(Honeykrisp, 16 KiB pages), 3.2.0 built by both and played ([docs/building.md](docs/building.md), "Linux").
 
 **macOS?** Preview. `DKB-Setup-<version>-macos-arm64.zip` is the same kind of package. It builds and boots on Apple
 Silicon with MoltenVK: the game reaches the mode select ([docs/building.md](docs/building.md), "macOS"). It is not

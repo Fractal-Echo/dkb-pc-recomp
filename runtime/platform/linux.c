@@ -1,6 +1,9 @@
 // Linux implementation of platform.h: pthreads, CLOCK_MONOTONIC, futex locks and condition variables, POSIX files,
 // /proc and sysfs for the load counters, posix_spawn for child processes.
 #define _GNU_SOURCE
+#if defined(__aarch64__)
+#include <asm/sigcontext.h>   // esr_context and fpsimd_context records of the signal frame
+#endif
 #include <dirent.h>
 #include <dlfcn.h>
 #include <errno.h>
@@ -183,6 +186,54 @@ uint64_t plat_thread_cpu_ns(uint32_t tid) {
     return ns;
 }
 
+// The kernel's page size: 4 KiB on x86-64, 4, 16 or 64 KiB on AArch64 (16 KiB on Apple silicon). Anything that is not a
+// power of two from 4 KiB up (no answer) is taken as 4 KiB, the guest's page.
+static uint64_t host_page(void) {
+    static uint64_t v;
+    uint64_t r = __atomic_load_n(&v, __ATOMIC_RELAXED);
+    if (!r) {
+        long s = sysconf(_SC_PAGESIZE);
+        r = s >= 4096 && !((uint64_t)s & ((uint64_t)s - 1)) ? (uint64_t)s : 4096;
+        __atomic_store_n(&v, r, __ATOMIC_RELAXED);
+    }
+    return r;
+}
+
+// The interrupted context in a signal handler's ucontext: pc, sp and, for the fault handler, the page-fault error code
+// in x86's terms (2 a write, 16 an instruction fetch).
+#if defined(__aarch64__)
+#define UC_PC(u) ((u)->uc_mcontext.pc)
+#define UC_SP(u) ((u)->uc_mcontext.sp)
+
+// The signal frame's records (uc_mcontext.__reserved, linux/arch/arm64/include/uapi/asm/sigcontext.h): a chain of
+// {magic, size} headers ending in a zero one. NULL when the kernel wrote no record with that magic.
+static struct _aarch64_ctx *uc_record(ucontext_t *u, uint32_t magic) {
+    unsigned char *p = (unsigned char *)u->uc_mcontext.__reserved, *end = p + sizeof u->uc_mcontext.__reserved;
+    while (p + sizeof(struct _aarch64_ctx) <= end) {
+        struct _aarch64_ctx *h = (struct _aarch64_ctx *)p;
+        if (!h->magic || !h->size) break;
+        if (h->magic == magic) return h;
+        p += h->size;
+    }
+    return NULL;
+}
+
+// From the ESR the kernel reports for a data or instruction abort (an esr_context record): EC 0x20/0x21 an instruction
+// abort, EC 0x24/0x25 a data abort whose WnR bit (6) says write, as darwin.c fault_handler reads it.
+static long uc_fault_err(ucontext_t *u) {
+    const struct esr_context *e = (const struct esr_context *)uc_record(u, ESR_MAGIC);
+    if (!e) return 0;
+    uint64_t esr = e->esr, ec = (esr >> 26) & 0x3f;
+    if (ec == 0x20 || ec == 0x21) return 16;
+    if ((ec == 0x24 || ec == 0x25) && (esr & (1u << 6))) return 2;
+    return 0;
+}
+#else
+#define UC_PC(u) ((u)->uc_mcontext.gregs[REG_RIP])
+#define UC_SP(u) ((u)->uc_mcontext.gregs[REG_RSP])
+static long uc_fault_err(ucontext_t *u) { return u->uc_mcontext.gregs[REG_ERR]; }
+#endif
+
 // ---- thread interruption: a signal handshake in place of Windows' SuspendThread / Get/SetThreadContext.
 // The caller moves the handle from IDLE to REQ and signals the thread. The thread's handler stores where it was and
 // moves REQ to STOPPED, then spins until the caller moves it on to GO (with the redirect in to), changes its own
@@ -205,12 +256,12 @@ static void intr_handler(int sig, siginfo_t *si, void *uc) {
     PlatIntr *t = intr_me;
     ucontext_t *u = uc;
     if (!t) return;
-    t->rip = (uint64_t)u->uc_mcontext.gregs[REG_RIP];
-    t->rsp = (uint64_t)u->uc_mcontext.gregs[REG_RSP];
+    t->rip = (uint64_t)UC_PC(u);
+    t->rsp = (uint64_t)UC_SP(u);
     int32_t req = INTR_REQ;
     if (!__atomic_compare_exchange_n(&t->state, &req, INTR_STOPPED, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return;
     while (__atomic_load_n(&t->state, __ATOMIC_ACQUIRE) != INTR_GO) plat_pause();
-    if (t->to) u->uc_mcontext.gregs[REG_RIP] = (greg_t)t->to;
+    if (t->to) UC_PC(u) = t->to;
     __atomic_store_n(&t->state, INTR_IDLE, __ATOMIC_RELEASE);
 }
 
@@ -268,10 +319,58 @@ int plat_intr_resume(PlatIntr *t, uint64_t to) {
     return 1;
 }
 
+#if defined(__aarch64__)
+// plat_intr_return, as in darwin.c: the thread signals itself, and the handler writes the saved context over the one
+// the signal interrupted, so rt_sigreturn loads every register as it was when the thread was stopped: x0-x30, sp, pc,
+// NZCV (pstate bits 28-31), and V0-V31, FPSR and FPCR from the fpsimd_context record. The signal is delivered before
+// pthread_kill returns, on the thread's own stack below the saved context (or on its signal stack), which stays intact
+// until the handler has copied it. The signal is one more real-time signal past the interruption's.
+static __thread const PlatIntrCtx *intr_ret;
+static int intr_ret_sig;
+
+static void intr_return_handler(int sig, siginfo_t *si, void *uc) {
+    (void)sig, (void)si;
+    const PlatIntrCtx *c = intr_ret;
+    if (!c) return;
+    intr_ret = NULL;
+    ucontext_t *u = uc;
+    struct fpsimd_context *fp = (struct fpsimd_context *)uc_record(u, FPSIMD_MAGIC);
+    if (!fp) abort();   // the kernel always writes it; without it the SIMD registers could not be restored
+    for (int i = 0; i < 31; i++) u->uc_mcontext.regs[i] = c->x[i];
+    u->uc_mcontext.sp = c->sp;
+    u->uc_mcontext.pc = c->pc;
+    u->uc_mcontext.pstate = (u->uc_mcontext.pstate & ~0xf0000000ull) | (c->nzcv & 0xf0000000ull);
+    memcpy(fp->vregs, c->q, sizeof fp->vregs);
+    fp->fpsr = (uint32_t)c->fpsr;
+    fp->fpcr = (uint32_t)c->fpcr;
+}
+
+static void intr_return_install(void) {
+    int sig = SIGRTMIN + 5;   // SIGRTMIN + 4 is the interruption's (plat_intr_self)
+    struct sigaction sa = {.sa_sigaction = intr_return_handler, .sa_flags = SA_SIGINFO};
+    sigemptyset(&sa.sa_mask);
+    if (!sigaction(sig, &sa, NULL)) intr_ret_sig = sig;
+}
+
+void plat_intr_return(const PlatIntrCtx *c) {
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, intr_return_install);
+    if (!intr_ret_sig) abort();
+    sigset_t s;
+    sigemptyset(&s);
+    sigaddset(&s, intr_ret_sig);
+    pthread_sigmask(SIG_UNBLOCK, &s, NULL);
+    intr_ret = c;
+    pthread_kill(pthread_self(), intr_ret_sig);
+    abort();   // not reached: the handler sent the thread back to c->pc
+}
+#endif
+
 // ---- fibers: a stack switch of our own. glibc's swapcontext saves and restores the signal mask with a system call
-// on every switch, and the game switches fibers often. fiber_swap saves the callee-saved registers, the MXCSR and the
-// x87 control word on the current stack, stores the stack pointer in *save and loads the other one. A new fiber's
-// stack is laid out as fiber_swap leaves one, returning into fiber_entry, which calls fn(arg) (r12 and r13).
+// on every switch, and the game switches fibers often. fiber_swap saves the callee-saved registers and the FP control
+// state (x86-64: the MXCSR and the x87 control word; AArch64: FPCR and FPSR) on the current stack, stores the stack
+// pointer in *save and loads the other one. A new fiber's stack is laid out as fiber_swap leaves one, returning into
+// fiber_entry, which calls fn(arg) (x86-64: r12 and r13; AArch64: x19 and x20).
 struct PlatFiber {
     void *sp;
     void *stack;   // mapped stack (NULL for a thread's own context)
@@ -280,6 +379,56 @@ struct PlatFiber {
 
 void plat_fiber_swap(void **save, void *load);
 void plat_fiber_entry(void);
+#if defined(__aarch64__)
+// The frame of darwin.c's plat_fiber_swap (192 bytes): 0 d8-d15, 64 FPCR FPSR, 80 x19-x28, 160 x29 x30, 176 padding.
+__asm__(".text\n"
+        ".globl plat_fiber_swap\n"
+        ".type plat_fiber_swap, %function\n"
+        ".p2align 4\n"
+        "plat_fiber_swap:\n"
+        "    sub  sp, sp, #192\n"
+        "    stp  d8, d9, [sp, #0]\n"
+        "    stp  d10, d11, [sp, #16]\n"
+        "    stp  d12, d13, [sp, #32]\n"
+        "    stp  d14, d15, [sp, #48]\n"
+        "    mrs  x2, fpcr\n"
+        "    mrs  x3, fpsr\n"
+        "    stp  x2, x3, [sp, #64]\n"
+        "    stp  x19, x20, [sp, #80]\n"
+        "    stp  x21, x22, [sp, #96]\n"
+        "    stp  x23, x24, [sp, #112]\n"
+        "    stp  x25, x26, [sp, #128]\n"
+        "    stp  x27, x28, [sp, #144]\n"
+        "    stp  x29, x30, [sp, #160]\n"
+        "    str  xzr, [sp, #176]\n"
+        "    mov  x2, sp\n"
+        "    str  x2, [x0]\n"
+        "    mov  sp, x1\n"
+        "    ldp  x2, x3, [sp, #64]\n"
+        "    msr  fpcr, x2\n"
+        "    msr  fpsr, x3\n"
+        "    ldp  d8, d9, [sp, #0]\n"
+        "    ldp  d10, d11, [sp, #16]\n"
+        "    ldp  d12, d13, [sp, #32]\n"
+        "    ldp  d14, d15, [sp, #48]\n"
+        "    ldp  x19, x20, [sp, #80]\n"
+        "    ldp  x21, x22, [sp, #96]\n"
+        "    ldp  x23, x24, [sp, #112]\n"
+        "    ldp  x25, x26, [sp, #128]\n"
+        "    ldp  x27, x28, [sp, #144]\n"
+        "    ldp  x29, x30, [sp, #160]\n"
+        "    add  sp, sp, #192\n"
+        "    ret\n"
+        ".size plat_fiber_swap, .-plat_fiber_swap\n"
+        ".globl plat_fiber_entry\n"
+        ".type plat_fiber_entry, %function\n"
+        ".p2align 4\n"
+        "plat_fiber_entry:\n"
+        "    mov  x0, x20\n"
+        "    blr  x19\n"
+        "    brk  #0\n"
+        ".size plat_fiber_entry, .-plat_fiber_entry\n");
+#else
 __asm__(".text\n"
         ".globl plat_fiber_swap\n"
         ".type plat_fiber_swap, @function\n"
@@ -317,6 +466,7 @@ __asm__(".text\n"
         "    callq *%r12\n"
         "    ud2\n"
         ".size plat_fiber_entry, .-plat_fiber_entry\n");
+#endif
 
 static __thread PlatFiber *fiber_cur;
 static __thread PlatFiber fiber_own;
@@ -332,15 +482,24 @@ void plat_fiber_unself(void) { fiber_cur = NULL; }
 PlatFiber *plat_fiber_new(size_t stack, void (*fn)(void *arg), void *arg) {
     PlatFiber *f = calloc(1, sizeof *f);
     if (!f) return NULL;
-    // Reserved, not committed; the lowest page stays inaccessible, so an overflow faults instead of corrupting.
+    // Reserved, not committed; the lowest host page stays inaccessible, so an overflow faults instead of corrupting.
     void *m = mmap(NULL, stack, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_STACK, -1, 0);
     if (m == MAP_FAILED) {
         free(f);
         return NULL;
     }
-    mprotect(m, 4096, PROT_NONE);
+    mprotect(m, (size_t)host_page(), PROT_NONE);
     f->stack = m, f->size = stack;
     uint64_t *top = (uint64_t *)(((uintptr_t)m + stack) & ~(uintptr_t)15);
+#if defined(__aarch64__)
+    uint64_t *fr = top - 24;   // plat_fiber_swap's frame, all zero (FPCR and FPSR: the defaults) but these
+    memset(fr, 0, 192);
+    fr[10] = (uint64_t)(uintptr_t)fn;                   // x19
+    fr[11] = (uint64_t)(uintptr_t)arg;                  // x20
+    fr[21] = (uint64_t)(uintptr_t)plat_fiber_entry;     // x30
+    f->sp = fr;
+    return f;
+#else
     uint64_t *sp = top - 10;   // fpu state (2 words), r15, r14, r13, r12, rbx, rbp, return address, padding
     sp[0] = 0x037f;            // x87 control word: the default
     sp[1] = 0x1f80;            // MXCSR: the default
@@ -352,6 +511,7 @@ PlatFiber *plat_fiber_new(size_t stack, void (*fn)(void *arg), void *arg) {
     sp[9] = 0;
     f->sp = sp;
     return f;
+#endif
 }
 
 void plat_fiber_switch(PlatFiber *to) {
@@ -827,6 +987,16 @@ int plat_file_list(const char *dir, const char *ext, int (*cb)(const char *name,
 // clears a page's protection on the first write without a round trip to us, and PAGEMAP_SCAN lists the pages whose
 // protection was cleared and protects them again. Without it (an older kernel), plat_mem_written reports the ranges as
 // untracked and the back end uploads them in full.
+//
+// Host pages larger than the guest's 4 KiB (Apple silicon under Linux: 16 KiB). pstate stays per guest page and holds
+// what the guest asked for; mprotect takes whole host pages, so each host page gets the most permissive protection of
+// its guest pages (host_apply), as darwin.c does: a guest page can be more accessible than asked, never less, and
+// nothing a neighbour still needs is taken away. Only the guest's reservations take this path (guest_large). A
+// decommit drops a host page's memory only when none of its guest pages stays committed; otherwise it zeroes the guest
+// pages it covers, which read zero when committed again as they would after MADV_DONTNEED. The written-page scan
+// reports whole host pages, each as its guest pages. Sealed pages (plat_mem_seal) need one guest page to fault alone
+// and are off on such a host. With 4 KiB host pages none of this runs. Ported from mkw-recomp
+// (github.com/adriadam10/mkw-recomp, MIT, runtime/platform/linux_mem.c, commit 76ba6118).
 
 #define PG 4096ull
 #define PS_LIMIT (1ull << 39)
@@ -867,6 +1037,9 @@ int plat_mem_reserve(uint64_t addr, uint64_t n, int watch) {
     if (!pstate) {
         void *p = mmap(NULL, PS_LIMIT / PG, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
         pstate = p == MAP_FAILED ? NULL : p;
+        if (pstate && host_page() != PG)
+            fprintf(stderr, "platform: %llu KiB host pages: guest pages share them (most permissive protection wins), "
+                            "sealed pages are off\n", (unsigned long long)(host_page() >> 10));
     }
     if (watch && ww_fd < 0 && pm_fd < 0) ww_open();
     void *p = pstate && addr + n <= PS_LIMIT
@@ -893,7 +1066,7 @@ int plat_mem_reserve(uint64_t addr, uint64_t n, int watch) {
 // another thread holds costs one failed mmap and the scan moves past it.
 int plat_mem_reserve_in(uint64_t lo, uint64_t hi, uint64_t n, uint64_t align, int watch, uint64_t *at) {
     if (!n || hi <= lo || n > hi - lo) return 0;
-    if (!align) align = PG;
+    if (align < host_page()) align = host_page();   // mmap's fixed addresses are host pages
     if (align & (align - 1)) return 0;
     for (uint64_t a = (lo + align - 1) & ~(align - 1); a <= hi - n; a += align)
         if (plat_mem_reserve(a, n, watch)) {
@@ -903,24 +1076,94 @@ int plat_mem_reserve_in(uint64_t lo, uint64_t hi, uint64_t n, uint64_t align, in
     return 0;
 }
 
+// The protection the host page at h (aligned) needs: the most permissive one its guest pages ask for.
+static int host_prot(uint64_t h) {
+    uint64_t hp = host_page();
+    int best = PROT_NONE;
+    for (uint64_t g = h; g < h + hp; g += PG) {
+        uint8_t v = g < PS_LIMIT ? pstate[g / PG] : PS_FREE;
+        if (v == PS_RW) return PROT_READ | PROT_WRITE;
+        if (v == PS_READ) best = PROT_READ;
+    }
+    return best;
+}
+
+// The host pages over [addr, addr + n) get the protections pstate asks for, a run of equal ones per mprotect.
+static int host_apply(uint64_t addr, uint64_t n) {
+    uint64_t hp = host_page(), lo = addr & ~(hp - 1), hi = (addr + n + hp - 1) & ~(hp - 1);
+    for (uint64_t x = lo, y; x < hi; x = y) {
+        int p = host_prot(x);
+        for (y = x + hp; y < hi && host_prot(y) == p;) y += hp;
+        if (mprotect((void *)(uintptr_t)x, y - x, p)) return 0;
+    }
+    return 1;
+}
+
+// Larger host pages and a range of the guest's reservations (pstate knows it): the per-host-page path. Anything else
+// (plat_mem_alloc's memory) is protected as asked, as it always was: pstate holds nothing there, and host_prot would
+// make it inaccessible.
+static int guest_large(uint64_t addr, uint64_t n) {
+    return host_page() != PG && pstate && addr + n <= PS_LIMIT && pstate[addr / PG] != PS_FREE;
+}
+
 void *plat_mem_alloc(size_t n) {
     void *p = mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
     return p == MAP_FAILED ? NULL : p;
 }
 
 int plat_mem_commit(uint64_t addr, size_t n) {
+    if (guest_large(addr, n)) {   // larger host pages: what the guest asks, then the union per host page
+        plat_mutex_lock(&vm_lock);
+        ps_set(addr, n, PS_RW);
+        int ok = host_apply(addr, n);
+        plat_mutex_unlock(&vm_lock);
+        return ok;
+    }
     if (mprotect((void *)(uintptr_t)addr, n, PROT_READ | PROT_WRITE)) return 0;
     ps_set(addr, n, PS_RW);
     return 1;
 }
 
+// Larger host pages: a host page none of whose guest pages stays committed gives its memory up; one that keeps a
+// committed guest page keeps its memory and has the decommitted guest pages zeroed (made writable for that while
+// vm_lock is held: a neighbour can only gain access meanwhile), so they read zero when committed again.
+static int decommit_large(uint64_t addr, uint64_t n) {
+    uint64_t hp = host_page(), lo = addr & ~(hp - 1), hi = (addr + n + hp - 1) & ~(hp - 1);
+    ps_set(addr, n, PS_RESERVED);
+    for (uint64_t x = lo; x < hi; x += hp) {
+        int kept = 0;
+        for (uint64_t g = x; g < x + hp && !kept; g += PG) kept = g < PS_LIMIT && pstate[g / PG] >= PS_NONE;
+        if (!kept) {
+            if (madvise((void *)(uintptr_t)x, hp, MADV_DONTNEED)) return 0;
+            continue;
+        }
+        uint64_t a = x > addr ? x : addr, b = x + hp < addr + n ? x + hp : addr + n;
+        if (mprotect((void *)(uintptr_t)x, hp, PROT_READ | PROT_WRITE)) return 0;
+        memset((void *)(uintptr_t)a, 0, b - a);
+    }
+    return host_apply(addr, n);
+}
+
 int plat_mem_decommit(uint64_t addr, uint64_t n) {
+    if (guest_large(addr, n)) {
+        plat_mutex_lock(&vm_lock);
+        int ok = decommit_large(addr, n);
+        plat_mutex_unlock(&vm_lock);
+        return ok;
+    }
     if (madvise((void *)(uintptr_t)addr, n, MADV_DONTNEED) || mprotect((void *)(uintptr_t)addr, n, PROT_NONE)) return 0;
     ps_set(addr, n, PS_RESERVED);
     return 1;
 }
 
 int plat_mem_protect(uint64_t addr, uint64_t n, int prot) {
+    if (guest_large(addr, n)) {
+        plat_mutex_lock(&vm_lock);
+        ps_set(addr, n, (uint8_t)(PS_NONE + prot));
+        int ok = host_apply(addr, n);
+        plat_mutex_unlock(&vm_lock);
+        return ok;
+    }
     int p = prot == PLAT_PROT_RW ? PROT_READ | PROT_WRITE : prot == PLAT_PROT_READ ? PROT_READ : PROT_NONE;
     if (mprotect((void *)(uintptr_t)addr, n, p)) return 0;
     ps_set(addr, n, (uint8_t)(PS_NONE + prot));
@@ -939,46 +1182,78 @@ int plat_mem_state(uint64_t addr, uint64_t limit, uint64_t *end) {
     return v == PS_FREE ? PLAT_MEM_FREE : v == PS_RESERVED ? PLAT_MEM_RESERVED : v - PS_NONE;
 }
 
-// PLAT_WW_FAST in how (DKB_WW_FAST, memory.c): the filter is PAGE_IS_WRITTEN alone, which the kernel answers on a
-// fast path (fs/proc/task_mmu.c pagemap_scan_pmd_entry: only the uffd bit of each PTE) instead of classifying every
+// Scans [at, end) (host-page aligned) for written pages, reporting the guest pages inside [lo, hi) after got in pages.
+// reset: the host pages reported become unwritten again, so each must fit whole (a host page cut short here would be
+// protected again with guest pages left unreported); with room for less than one, it is peeked instead and stays
+// written for the next scan. -1 when the scan fails.
+//
+// fast (PLAT_WW_FAST in how, DKB_WW_FAST, memory.c): the filter is PAGE_IS_WRITTEN alone, which the kernel answers on
+// a fast path (fs/proc/task_mmu.c pagemap_scan_pmd_entry: only the uffd bit of each PTE) instead of classifying every
 // PTE (pagemap_page_category). On a Ryzen 7 5700X3D with Linux 7.3 that took 0.6-1.0 us per scanned MiB against
 // 3.2-4.0 with the filter below. That filter also leaves out the pages that were never populated or were zapped
 // (MADV_DONTNEED) since their last protection, which the fast path reports as written; a reset protects them with a
 // marker as it reports them, so each is reported once more (a superset: an extra copy, never a missed write) and is
 // then like any other page, a read of it mapping the zero page protected. Kernels before 6.10 read the present-PTE bit
 // of swap entries on that path and could miss a written page that was swapped out: there the flag is ignored.
-uint64_t plat_mem_written(uint64_t addr, uint64_t n, uint64_t *pages, uint64_t max, int how) {
-    if (!max || !n) return 0;
-    if (ww_fd < 0) return UINT64_MAX;
-    int fast = (how & PLAT_WW_FAST) && ww_fast_ok, reset = how & PLAT_WW_RESET;
+static int64_t scan_written(uint64_t at, uint64_t end, uint64_t lo, uint64_t hi, uint64_t *pages, uint64_t max,
+                            uint64_t got, int reset, int fast) {
     struct page_region r[256];
-    uint64_t got = 0;
-    for (uint64_t at = addr, end = addr + n; at < end && got < max;) {
+    const uint64_t per = host_page() / PG;
+    while (at < end && got < max) {
+        uint64_t room = (max - got) / per;
+        int rs = reset && room;
         // Written means: write-protection cleared, on a populated page (present or swapped out) that is not the shared
         // zero page. A page never touched since its commit has no protection marker either and counts as written to
         // the kernel; a read maps the zero page there. Neither is a write, as on Windows.
         struct pm_scan_arg arg = {.size = sizeof arg,
-                                  .flags = reset ? PM_SCAN_WP_MATCHING | PM_SCAN_CHECK_WPASYNC : 0,
+                                  .flags = rs ? PM_SCAN_WP_MATCHING | PM_SCAN_CHECK_WPASYNC : 0,
                                   .start = at, .end = end, .vec = (uint64_t)(uintptr_t)r, .vec_len = 256,
-                                  .max_pages = max - got,
+                                  .max_pages = room ? room : 1,
                                   .category_inverted = PAGE_IS_PFNZERO,
                                   .category_mask = PAGE_IS_WRITTEN | PAGE_IS_PFNZERO,
                                   .category_anyof_mask = PAGE_IS_PRESENT | PAGE_IS_SWAPPED,
                                   .return_mask = PAGE_IS_WRITTEN};
         if (fast) arg.category_inverted = 0, arg.category_mask = PAGE_IS_WRITTEN, arg.category_anyof_mask = 0;
         long k = ioctl(pm_fd, PAGEMAP_SCAN, &arg);
-        if (k < 0) return UINT64_MAX;
+        if (k < 0) return -1;
         for (long i = 0; i < k; i++)
-            for (uint64_t p = r[i].start; p < r[i].end && got < max; p += PG) pages[got++] = p;
+            for (uint64_t p = r[i].start > lo ? r[i].start : lo; p < r[i].end && p < hi && got < max; p += PG)
+                pages[got++] = p;
         if (arg.walk_end <= at) break;
         at = arg.walk_end;
     }
-    return got;
+    return (int64_t)got;
+}
+
+// Larger host pages: the kernel reports and protects whole host pages, each reported here as its guest pages. A host
+// page the range covers only in part is peeked, never reset: its other guest pages may belong to another caller's
+// range (two pools sharing a 16 KiB page), whose written marks a reset here would take away. It is reported again
+// until a range that covers it whole resets it: an upload too many at worst, never a write missed. A range that is not
+// host-page aligned (a pool not 16 KiB aligned) therefore re-uploads its written edge pages on every query until the
+// next write-protect of those pages: bandwidth only.
+uint64_t plat_mem_written(uint64_t addr, uint64_t n, uint64_t *pages, uint64_t max, int how) {
+    if (!max || !n) return 0;
+    if (ww_fd < 0) return UINT64_MAX;
+    const int fast = (how & PLAT_WW_FAST) && ww_fast_ok, reset = how & PLAT_WW_RESET;
+    const uint64_t hp = host_page(), end = addr + n;
+    const uint64_t a0 = addr & ~(hp - 1), a1 = (addr + hp - 1) & ~(hp - 1);   // the head's host page, the body's start
+    const uint64_t b1 = (end + hp - 1) & ~(hp - 1), b0 = end & ~(hp - 1);      // the tail's host page, the body's end
+    int64_t got = 0;
+    if (hp == PG) got = scan_written(addr, end, 0, UINT64_MAX, pages, max, 0, reset, fast);   // as it always was
+    else if (a1 >= b0)   // no whole host page inside: peeked only. A range that were exactly its host pages would
+        // have a1 == addr and b0 == end, so a1 < b0 (n > 0): it always takes the body path below, which resets.
+        got = scan_written(a0, b1, addr, end, pages, max, 0, 0, fast);
+    if (hp == PG || a1 >= b0) return got < 0 ? UINT64_MAX : (uint64_t)got;
+    if (a0 < a1 && (got = scan_written(a0, a1, addr, a1, pages, max, (uint64_t)got, 0, fast)) < 0) return UINT64_MAX;
+    if ((got = scan_written(a1, b0, a1, b0, pages, max, (uint64_t)got, reset, fast)) < 0) return UINT64_MAX;
+    if (b0 < b1 && (got = scan_written(b0, b1, b0, end, pages, max, (uint64_t)got, 0, fast)) < 0) return UINT64_MAX;
+    return (uint64_t)got;
 }
 
 void plat_mem_prewrite(uint64_t addr, uint64_t n) {
     if (ww_fd < 0 || !n) return;
-    uint64_t lo = addr & ~(PG - 1), hi = (addr + n + PG - 1) & ~(PG - 1);
+    const uint64_t hp = host_page();   // whole host pages: their other guest pages report as written too (a superset)
+    uint64_t lo = addr & ~(hp - 1), hi = (addr + n + hp - 1) & ~(hp - 1);
     struct uffdio_writeprotect wp = {.range = {lo, hi - lo}, .mode = 0};   // mode 0: protection off, as a write leaves it
     ioctl(ww_fd, UFFDIO_WRITEPROTECT, &wp);   // a failure (a range that is not watched) leaves the writes to fault as before
 }
@@ -992,10 +1267,10 @@ static void (*crash_fn)(const PlatCrash *c);
 
 static void fault_handler(int sig, siginfo_t *si, void *uc) {
     ucontext_t *u = uc;
-    long err = u->uc_mcontext.gregs[REG_ERR];
+    long err = uc_fault_err(u);
     if (sig == SIGSEGV && access_hook && access_hook((uint64_t)(uintptr_t)si->si_addr)) return;   // a sealed page
     if (sig == SIGSEGV && fault_hook && (err & 2) && fault_hook((uint64_t)(uintptr_t)si->si_addr)) return;
-    uintptr_t rip = (uintptr_t)u->uc_mcontext.gregs[REG_RIP];
+    uintptr_t rip = (uintptr_t)UC_PC(u);
     Dl_info at = {0}, self = {0};
     if (crash_fn) {
         // A fault in another module (a driver, a Vulkan layer) is reported too, named by its file, like the Windows
@@ -1028,11 +1303,14 @@ static void fault_install(void) {
 }
 
 int plat_mem_seal(uint64_t addr, uint64_t n, int on) {
-    // pstate stays: see platform.h
+    // pstate stays: see platform.h. A sealed page must fault alone, which a host page shared by several guest pages
+    // cannot (see the virtual memory notes above).
+    if (host_page() != PG) return 0;
     return !mprotect((void *)(uintptr_t)addr, n, on ? PROT_NONE : PROT_READ | PROT_WRITE);
 }
 
 int plat_mem_access_hook(int (*fn)(uint64_t addr)) {
+    if (host_page() != PG) return 0;   // no sealed pages there (plat_mem_seal)
     access_hook = fn;
     fault_install();
     return 1;

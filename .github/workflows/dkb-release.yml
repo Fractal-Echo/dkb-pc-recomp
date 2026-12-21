@@ -1,7 +1,7 @@
 name: DKB setup zip
 
 # Builds DKB-Setup-<version>-windows.zip (the portable tools, the source and the installer GUI) and the Linux and macOS
-# source packages DKB-Setup-<version>-linux-x86_64.tar.gz and -macos-arm64.zip (tools/make_release_posix.py), and the self-contained Linux AppImage, with no game data.
+# source packages DKB-Setup-<version>-linux-x86_64.tar.gz and -macos-arm64.zip (tools/make_release_posix.py), and the self-contained Linux AppImages (x86-64 and AArch64), with no game data.
 # Beside the Windows zip, make_release.py writes DKB-Launcher.exe and dkb-release.txt, the manifest the launcher updates
 # from (docs/installer.md, "Launcher and updates"); the release must carry all three under these names.
 # A manual run or a push to a tag only uploads the zips as workflow artifacts; a tag named v* also publishes them as a
@@ -132,7 +132,20 @@ jobs:
           if-no-files-found: error
 
   appimage:
-    runs-on: ubuntu-24.04
+    # The AppImage is built on the machine it is for (tools/make_release_linux.py follows the runner's architecture):
+    # x86-64, and AArch64 on GitHub's arm64 runners.
+    strategy:
+      # Until the aarch64 leg has a few green runs (it depends on archive.debian.org), its failure neither cancels the
+      # x86_64 leg nor fails the job that publish and the release wait on.
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.arch == 'aarch64' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -147,16 +160,16 @@ jobs:
         run: python tools/make_release_linux.py --fetch-toolchain --out build/ci-toolchain
       - name: Build the self-contained AppImage in the pinned container (as in dkb-linux.yml)
         run: |
-          python tools/make_release_linux.py --game dkb --stub             --out build/release/DKB-Setup-linux             --appimage "build/release/DKB-Setup-$(cat VERSION)+$(git rev-parse --short HEAD)-x86_64.AppImage"             --ci-container
+          python tools/make_release_linux.py --game dkb --stub             --out build/release/DKB-Setup-linux             --appimage "build/release/DKB-Setup-$(cat VERSION)+$(git rev-parse --short HEAD)-${{ matrix.arch }}.AppImage"             --ci-container
       - name: Smoke-test the AppImage
         env:
           DKB_SETUP_HOME: ${{ runner.temp }}/dkb-setup
-        run: xvfb-run -a ./build/release/DKB-Setup-*-x86_64.AppImage --appimage-extract-and-run --selftest
+        run: xvfb-run -a ./build/release/DKB-Setup-*-${{ matrix.arch }}.AppImage --appimage-extract-and-run --selftest
       - uses: actions/upload-artifact@v4
         with:
-          name: DKB-Setup-appimage
+          name: DKB-Setup-appimage-${{ matrix.arch }}
           path: |
-            build/release/DKB-Setup-*-x86_64.AppImage
+            build/release/DKB-Setup-*-${{ matrix.arch }}.AppImage
           if-no-files-found: error
 
   publish:
