@@ -185,7 +185,7 @@ static const struct { const char *name; uint32_t owned, level; } CATEGORY[N_CATE
     {"Player_Jeans", 0x75df8a4du, 0xd5e194d5u}, {"Player_Tie", 0x81cb8566u, 0xeb2c2fcau}};
 typedef struct { uint8_t category, top; uint16_t owned, level; } Outfit;   // top 0: no levels to buy
 static Outfit outfits[256];
-static int noutfits;
+static int noutfits, nupgradable;   // the outfits, and those with levels to buy
 static uint32_t *radiance;          // the hashes of the guids in the Radiance Layer's stage file, sorted
 static size_t nradiance;
 static volatile int32_t index_state;   // 0 not started, 1 building, 2 built, -1 failed (no layer achievements)
@@ -498,7 +498,8 @@ static void load_skills(void) {
 static void load_outfits(void) {
     size_t n = 0;
     uint8_t *d = load_stage("Shop/WardrobeShopElement.alsarc.zs", &n);
-    noutfits = 0;
+    noutfits = nupgradable = 0;
+    int full = 0;
     for (size_t i = 0; d && i + 16 <= n; i++) {   // each element is a little-endian BYML of the archive
         if (d[i] != 'Y' || d[i + 1] != 'B' || d[i + 2] < 2 || d[i + 2] > 10 || d[i + 3]) continue;
         Byml b = {d + i, n - i, 0, 0, 0};
@@ -512,17 +513,26 @@ static void load_outfits(void) {
         while (k < N_CATEGORY && strcmp(cat ? cat : "Player_Tie", CATEGORY[k].name)) k++;
         if (k == N_CATEGORY || item < 1 || item > 99) continue;   // Empty, or a category not known here
         char key[8];
-        for (int lv = 2; lv <= 9; lv++, top++)
+        for (int lv = 2; lv <= 99; lv++, top++)
             if (snprintf(key, sizeof key, "CostLv%d", lv), get(&b, root, key, &cost) != 0xC1) break;
         Outfit o = {(uint8_t)k, (uint8_t)(get(&b, root, "IsFortifiable", &v) == 0xD0 && v ? top : 0), (uint16_t)item,
                     (uint16_t)item};
         if (CATEGORY[k].level == 0) o.top = 0;
         if (k == 1) o.owned = (uint16_t)(item * 3 + (var && *var >= 'A' && *var <= 'C' ? *var - 'A' : 0));
         int dup = 0;
-        for (int j = 0; j < noutfits; j++) dup |= outfits[j].category == o.category && outfits[j].owned == o.owned;
-        if (!dup && noutfits < (int)(sizeof outfits / sizeof *outfits)) outfits[noutfits++] = o;
+        for (int j = 0; j < noutfits; j++)
+            if (outfits[j].category == o.category && outfits[j].owned == o.owned) {
+                dup = 1;
+                if (o.top > outfits[j].top) outfits[j].top = o.top;
+            }
+        if (dup) continue;
+        if (noutfits < (int)(sizeof outfits / sizeof *outfits)) outfits[noutfits++] = o;
+        else full = 1;
     }
     free(d);
+    for (int j = 0; j < noutfits; j++) nupgradable += outfits[j].top > 0;
+    if (full) rt_log("achievements: the wardrobe has more outfits than its table; the outfit achievements stay locked");
+    if (full) noutfits = nupgradable = 0;
 }
 
 static int build_index(void) {
@@ -712,7 +722,7 @@ static int64_t progress_of(const char *path, int got_out[3]) {
         }
         if (any) mask |= 1ll << OUTFIT_FIRST;
         if (all) mask |= 1ll << OUTFITS_ALL;
-        if (max) mask |= 1ll << OUTFITS_MAX;
+        if (max && nupgradable) mask |= 1ll << OUTFITS_MAX;
     }
     if (ruins_in && ruins >= ruins_in) mask |= 1ll << RUINS;
     if (quiz_in && quiz >= quiz_in) mask |= 1ll << QUIZ;
@@ -948,6 +958,9 @@ int probe_achievements(void) {
     }
     ach_save_commit(old_root, new_root);
     fire(pending_earlier, 1), fire(pending_now, 0);
-    for (int i = 0; i < 100 && env_on("RL_SESSION"); i++) rl_ach_frame(), plat_sleep_ms(10);   // let the queue drain
+    if (env_on("RL_SESSION")) {   // let the queue drain, reconnecting if the pipe was not up, then send the rest
+        for (int i = 0; i < 100; i++) rl_ach_frame(), plat_sleep_ms(10);
+        rl_ach_shutdown();
+    }
     return index_state == 2 ? 0 : 1;
 }
