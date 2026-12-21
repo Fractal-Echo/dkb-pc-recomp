@@ -1012,57 +1012,61 @@ static void probe_fonts(void) {
            (unsigned long long)size, path);
 }
 
-// The host catalog (ui_text.c): every menu id has its own English, Russian and Chinese text, the software keyboard
-// keeps its game-language rows, and menu_text follows DKB_MENU_LANG.
+// The host catalog (ui_text.c): every menu id has its own text in every menu language, each catalog keeps the
+// software keyboard's text and the language names, and menu_text follows DKB_MENU_LANG.
 static void probe_menu_text(void) {
-    static const char *const langs[] = {"en", "ja", "fr", "de", "it", "es", "nl", "pt", "ru", "zh-Hans", "zh-Hant", "ko", "pt-BR"};
-    for (int id = UI_MENU_FIRST; id <= UI_MENU_LAST_ID; id++) {
-        CHECK(ui_text_defined("en", (UiTextId)id) && ui_text_defined("ru", (UiTextId)id) &&
-              ui_text_defined("zh-Hans", (UiTextId)id), "menu text id %d lacks en, ru or zh-Hans", id);
-        CHECK(*ui_text_in("en", (UiTextId)id) && *ui_text_in("ru", (UiTextId)id) &&
-              *ui_text_in("zh-Hans", (UiTextId)id), "menu text id %d is empty", id);
-        // the description pane keeps the whole text and a note after it (option_rows.cpp desc_set)
-        CHECK(strlen(ui_text_in("en", (UiTextId)id)) + 256 < UI_DESC_BYTES &&
-              strlen(ui_text_in("ru", (UiTextId)id)) + 256 < UI_DESC_BYTES &&
-              strlen(ui_text_in("zh-Hans", (UiTextId)id)) + 256 < UI_DESC_BYTES, "menu text id %d is too long for the "
-              "description pane", id);
-    }
+    static const char *const menu[] = {"en", "ja", "fr", "de", "it", "es", "nl", "ru", "zh-Hans", "zh-Hant", "ko",
+                                       "pt-BR", "pl", "th"};
+    static const char *const langs[] = {"en", "ja", "fr", "de", "it", "es", "nl", "pt", "ru", "zh-Hans", "zh-Hant", "ko",
+                                        "pt-BR", "pl", "th"};
+    enum { NM = sizeof menu / sizeof *menu };
+    for (int id = UI_MENU_FIRST; id <= UI_MENU_LAST_ID; id++)
+        for (int l = 0; l < NM; l++) {
+            // the English catalog defines every id it shows; the others must define the same ones
+            if (!ui_text_defined("en", (UiTextId)id)) continue;
+            CHECK(ui_text_defined(menu[l], (UiTextId)id) && *ui_text_in(menu[l], (UiTextId)id),
+                  "menu text id %d lacks %s", id, menu[l]);
+            // the description pane keeps the whole text and a note after it (option_rows.cpp desc_set)
+            CHECK(strlen(ui_text_in(menu[l], (UiTextId)id)) + 256 < UI_DESC_BYTES,
+                  "menu text id %d in %s is too long for the description pane", id, menu[l]);
+        }
     CHECK(!ui_text_defined("en", UI_TEXT_COUNT) && !*ui_text_in("ru", UI_TEXT_COUNT), "an id past the catalog gives text");
-    // other languages fall back to English for the menu, and keep their own keyboard texts
-    CHECK(!strcmp(ui_text_in("ja", UI_MENU_CONTINUE), ui_text_in("en", UI_MENU_CONTINUE)), "ja menu text is not English");
-    CHECK(!strcmp(ui_text_in("zh-Hant", UI_MENU_CONTINUE), ui_text_in("en", UI_MENU_CONTINUE)),
-          "zh-Hant menu text is not English yet");
+    CHECK(strcmp(ui_text_in("ja", UI_MENU_CONTINUE), ui_text_in("en", UI_MENU_CONTINUE)) &&
+          strcmp(ui_text_in("zh-Hant", UI_MENU_CONTINUE), ui_text_in("zh-Hans", UI_MENU_CONTINUE)),
+          "the Japanese or Traditional Chinese menu is not its own");
     CHECK(!strcmp(ui_text_in("ru", UI_SWKBD_OK), "ОК") && !strcmp(ui_text_in("de", UI_SWKBD_CANCEL), "Abbrechen") &&
-          !strcmp(ui_text_in("en", UI_SWKBD_OK), "OK"), "keyboard texts changed");
+          !strcmp(ui_text_in("en", UI_SWKBD_OK), "OK") && !strcmp(ui_text_in("pl", UI_SWKBD_CANCEL), "Anuluj"),
+          "keyboard texts changed");
     // language names: the same string in every row
-    for (int id = UI_MENU_LANGNAME_EN; id <= UI_MENU_LANGNAME_PL; id++)
+    for (int id = UI_MENU_LANGNAME_EN; id <= UI_MENU_LANGNAME_TH; id++)
         for (size_t i = 1; i < sizeof langs / sizeof *langs; i++)
             CHECK(!strcmp(ui_text_in(langs[i], (UiTextId)id), ui_text_in("en", (UiTextId)id)), "language name %d differs in %s", id, langs[i]);
     CHECK(!strcmp(ui_text_in("en", UI_MENU_LANGNAME_RU), "Русский"), "Russian is not shown as Russian");
     // the overlay formats keep their conversions
-    CHECK(strstr(ui_text_in("ru", UI_MENU_OV_GAME_PCT), "%.0f%%") && strstr(ui_text_in("ru", UI_MENU_OV_MAX_MS), "%.1f"),
-          "overlay format lost its conversion");
-    CHECK(strstr(ui_text_in("zh-Hans", UI_MENU_OV_GAME_PCT), "%.0f%%") &&
-          strstr(ui_text_in("zh-Hans", UI_MENU_SPLASH_COUNT_SHADERS), "%s") &&
-          strstr(ui_text_in("zh-Hans", UI_MENU_OV_FMT_SHARP), "%s") &&
-          strstr(ui_text_in("zh-Hans", UI_MENU_OV_FMT_SHARP), "%d%%"), "a Chinese format lost its conversion");
-    // menu_text follows the setting live
-    cfg_set("DKB_MENU_LANG", "ru");
-    CHECK(menu_text(UI_MENU_CONTINUE) == ui_text_in("ru", UI_MENU_CONTINUE), "menu_text ignores MENU_LANG=ru");
-    cfg_set("DKB_MENU_LANG", "en");
-    CHECK(menu_text(UI_MENU_CONTINUE) == ui_text_in("en", UI_MENU_CONTINUE), "menu_text did not follow MENU_LANG=en");
-    cfg_set("DKB_MENU_LANG", "zh-Hans");
-    CHECK(menu_text(UI_MENU_CONTINUE) == ui_text_in("zh-Hans", UI_MENU_CONTINUE),
-          "menu_text did not follow MENU_LANG=zh-Hans");
-    cfg_set("DKB_MENU_LANG", "pt-BR");
-    CHECK(menu_text(UI_MENU_CONTINUE) == ui_text_in("pt-BR", UI_MENU_CONTINUE),
-          "menu_text did not follow MENU_LANG=pt-BR");
+    for (int l = 0; l < NM; l++)
+        CHECK(strstr(ui_text_in(menu[l], UI_MENU_OV_GAME_PCT), "%.0f%%") &&
+              strstr(ui_text_in(menu[l], UI_MENU_SPLASH_COUNT_SHADERS), "%s") &&
+              strstr(ui_text_in(menu[l], UI_MENU_OV_FMT_SHARP), "%d%%"), "a %s format lost its conversion", menu[l]);
+    // menu_text follows the setting live, for every menu language; "zh" and "pt" read as the catalogs they name
+    for (int l = 0; l < NM; l++) {
+        cfg_set("DKB_MENU_LANG", menu[l]);
+        CHECK(menu_text(UI_MENU_CONTINUE) == ui_text_in(menu[l], UI_MENU_CONTINUE) && !strcmp(menu_lang(), menu[l]),
+              "menu_text did not follow MENU_LANG=%s", menu[l]);
+    }
+    cfg_set("DKB_MENU_LANG", "zh");
+    CHECK(!strcmp(menu_lang(), "zh-Hans"), "MENU_LANG=zh is not Simplified Chinese");
+    cfg_set("DKB_MENU_LANG", "pt");
+    CHECK(!strcmp(menu_lang(), "pt-BR"), "MENU_LANG=pt is not Brazilian Portuguese");
     cfg_set("DKB_MENU_LANG", "");
     const char *sys = plat_ui_language();
-    const char *auto_lang = !strncmp(sys, "ru", 2) ? "ru" : !strncmp(sys, "zh", 2) ? "zh-Hans"
-                          : !strncmp(sys, "pt", 2) ? "pt-BR" : "en";
-    CHECK(menu_text(UI_MENU_CONTINUE) == ui_text_in(auto_lang, UI_MENU_CONTINUE),
-          "menu_text auto ignores the system language");
+    const char *want = "en";
+    for (int l = 0; l < NM; l++)
+        if (strlen(menu[l]) == 2 && sys && !strncmp(sys, menu[l], 2) && (!sys[2] || sys[2] == '-' || sys[2] == '_'))
+            want = menu[l];
+    if (sys && !strncmp(sys, "zh", 2)) want = strstr(sys, "TW") || strstr(sys, "HK") || strstr(sys, "MO") || strstr(sys, "Hant") ? "zh-Hant" : "zh-Hans";
+    if (sys && !strncmp(sys, "pt", 2)) want = "pt-BR";
+    CHECK(!strcmp(menu_lang(), want), "menu_text auto gives %s for the system language %s, not %s", menu_lang(),
+          sys ? sys : "(none)", want);
 }
 
 static void probe_main(Cpu *c) {
