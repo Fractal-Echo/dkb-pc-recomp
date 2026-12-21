@@ -567,6 +567,11 @@ of that layer), `finale_a` and `finale_b` when the story ends (`IsClear`), and `
 - `skills_max`: `SkillLevel` (IntArray) holds each skill's level in the order of the executable's skill type enum,
   and SkillMenuPlacement gives each of the 36 skills of the menu its top level (the length of its `LevelInfos`). Every
   skill at its top level. No player's save has it yet; on all of them no level is above its top.
+- `outfit_first`, `outfits_all`, `outfits_max`: the wardrobe shop's elements (`Shop/WardrobeShopElement.alsarc`, 85
+  outfits) against the save's BoolArray of owned outfits per category and IntArray of levels. The owned arrays are the
+  ones whose outfits' prices, levels included, add up to exactly the fossils spent (`FossilNum`: collected minus held,
+  30 currencies) on every player's save; the other BoolArray of each category does not. First: any outfit owned. All:
+  every one. Max: every `IsFortifiable` outfit at its top level (the number of `CostLvN` it has).
 - `artist_20min`: not in the save. DK Artist is the stage `SculptureSceneStage` (the title screen's + button opens it);
   the time from opening it to the next stage opened adds up over the session. The title screen opens no stage, so idle
   time there after DK Artist counts too, and the time does not carry over to the next session.
