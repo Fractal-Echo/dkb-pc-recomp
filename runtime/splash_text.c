@@ -1,9 +1,10 @@
 // The start-up screen's text (splash.h): each string rendered at its exact pixel size with stb_truetype from the
 // menu's own font (Roboto Medium, Apache-2.0, ui/fonts/LICENSE-Roboto.txt, embedded by ui/menu.cpp) into one 8-bit
-// coverage atlas, a row of the atlas per string. Roboto has no Chinese, so the glyphs it lacks come from the system's
-// Chinese font, as the menu's atlas merges them. vk_splash.c hands the atlas and the boxes to the screen's shader.
+// coverage atlas, a row of the atlas per string. Roboto has no CJK or Thai, so the glyphs it lacks come from the system
+// font of the menu language's script, as the menu's atlas merges them. vk_splash.c hands the atlas and the boxes to the screen's shader.
 #include "splash.h"
 #include "platform/platform.h"
+#include "ui_text.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -21,7 +22,7 @@ const unsigned char *menu_font_ttf(size_t *size);   // ui/menu.cpp: the font fil
 
 struct SplashText {
     stbtt_fontinfo font;
-    stbtt_fontinfo cjk;           // the system's Chinese font, for the glyphs Roboto lacks
+    stbtt_fontinfo cjk;           // a system font of the menu language's script, for the glyphs Roboto lacks
     int has_cjk;
     unsigned char *cjk_data;
     int ascent, descent, gap;     // font units
@@ -40,13 +41,19 @@ SplashText *splash_text_new(void) {
     stbtt_GetFontVMetrics(&t->font, &t->ascent, &t->descent, &t->gap);
     char path[512];
     uint64_t size = 0;
-    if (plat_font_path("zh-Hans", path, sizeof path) && (t->cjk_data = plat_file_read(path, &size)) &&
+    // The system font of the menu language's script (Japanese, Korean, Traditional Chinese, Thai), else the Chinese one.
+    const char *lang = menu_lang();
+    static const char *const scripts[] = {"ja", "ko", "zh-Hant", "th"};
+    const char *script = "zh-Hans";
+    for (size_t i = 0; i < sizeof scripts / sizeof *scripts; i++)
+        if (!strcmp(lang, scripts[i])) script = scripts[i];
+    if (plat_font_path(script, path, sizeof path) && (t->cjk_data = plat_file_read(path, &size)) &&
         size >= 1024 && stbtt_InitFont(&t->cjk, t->cjk_data, stbtt_GetFontOffsetForIndex(t->cjk_data, 0)))
         t->has_cjk = 1;
     return t;
 }
 
-// The font that has this codepoint: the menu's own, then the system's Chinese one for the glyphs it lacks.
+// The font that has this codepoint: the menu's own, then the system font of the menu language's script.
 static const stbtt_fontinfo *font_for(SplashText *t, int cp) {
     if (stbtt_FindGlyphIndex(&t->font, cp)) return &t->font;
     if (t->has_cjk && stbtt_FindGlyphIndex(&t->cjk, cp)) return &t->cjk;

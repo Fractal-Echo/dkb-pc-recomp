@@ -43,13 +43,31 @@
 #include "manifest.h"
 #endif
 
-#define LANGID_RUSSIAN 0x19
-#define LANGID_CHINESE 0x04
-#define LANGID_ITALIAN 0x10
+int launcher_lang;
 
-int russian;
-int chinese;
-int italian;
+/* The index of the display language in UI_LANGUAGES (en ru zh it ja fr de es nl ko zh-Hant pl th pt-BR), 0 (English)
+   for a language the catalog does not have. Chinese of Taiwan, Hong Kong and Macao reads Traditional. */
+static int ui_lang_index(LANGID id)
+{
+    switch (id & 0x3ff) {
+    case 0x19: return 1;                               /* Russian */
+    case 0x04: {                                       /* Chinese: SUBLANG_CHINESE_TRADITIONAL, _HONGKONG, _MACAU */
+        int sub = id >> 10;
+        return sub == 0x01 || sub == 0x03 || sub == 0x05 ? 10 : 2;
+    }
+    case 0x10: return 3;                               /* Italian */
+    case 0x11: return 4;                               /* Japanese */
+    case 0x0c: return 5;                               /* French */
+    case 0x07: return 6;                               /* German */
+    case 0x0a: return 7;                               /* Spanish */
+    case 0x13: return 8;                               /* Dutch */
+    case 0x12: return 9;                               /* Korean */
+    case 0x15: return 11;                              /* Polish */
+    case 0x1e: return 12;                              /* Thai */
+    case 0x16: return 13;                              /* Portuguese */
+    default: return 0;
+    }
+}
 
 void fill(wchar_t *out, size_t cap, const wchar_t *tmpl, const wchar_t *const *pairs)
 {
@@ -199,10 +217,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE previous, LPWSTR args, int show)
 {
     wchar_t exe[PATH_CHARS], folder[PATH_CHARS];
     (void)inst, (void)previous, (void)show;
-    LANGID display = GetUserDefaultUILanguage();
-    russian = (display & 0x3ff) == LANGID_RUSSIAN;
-    chinese = (display & 0x3ff) == LANGID_CHINESE;
-    italian = (display & 0x3ff) == LANGID_ITALIAN;
+    launcher_lang = ui_lang_index(GetUserDefaultUILanguage());
+    if (launcher_lang >= LAUNCHER_LANGS || headless()) launcher_lang = 0;   /* a logging test build checks English */
     if (!args) args = L"";
     DWORD n = GetModuleFileNameW(NULL, exe, PATH_CHARS);
     if (n == 0 || n >= PATH_CHARS) { ask(NULL, T(PYTHON_MISSING), MB_OK | MB_ICONERROR); return 1; }

@@ -25,7 +25,13 @@ from . import state as statefile
 from .events import render
 
 TEXT = Path(__file__).resolve().parent / 'text'
-UI_LANGUAGES = ('en', 'ru', 'zh', 'it')
+# Every language the game ships: 'zh' is Simplified Chinese, 'pt-BR' Brazilian Portuguese. The first four came first and
+# keep their codes, which settings files already hold.
+UI_LANGUAGES = ('en', 'ru', 'zh', 'it', 'ja', 'fr', 'de', 'es', 'nl', 'ko', 'zh-Hant', 'pl', 'th', 'pt-BR')
+# Each window language under its own name, for the language list.
+UI_LANGUAGE_NAMES = {'en': 'English', 'ru': 'Русский', 'zh': '简体中文', 'it': 'Italiano', 'ja': '日本語', 'fr': 'Français',
+                     'de': 'Deutsch', 'es': 'Español', 'nl': 'Nederlands', 'ko': '한국어', 'zh-Hant': '繁體中文', 'pl': 'Polski',
+                     'th': 'ไทย', 'pt-BR': 'Português (Brasil)'}
 NUP_SEP = '|'   # between the files of the .nup field: not a character a Windows file name can hold
 STEP_ORDER = ('check', 'extract', 'lift', 'compile', 'prepare', 'cleanup')
 DKB_STEP_ORDER = ('check', 'dkb_data', 'dkb_aoc_folder', 'dkb_translator', 'lift', 'compile', 'dkb_shaders', 'dkb_wide', 'dkb_prompts',
@@ -87,30 +93,46 @@ def flat(value):
     return ', '.join(str(v) for v in value) if isinstance(value, (list, tuple)) else value
 
 
+def ui_language_of(tag):
+    """The window language for a locale tag or name ('pt_BR.UTF-8', 'zh-TW', 'Japanese_Japan'), else None."""
+    tag = (tag or '').lower().replace('_', '-')
+    if tag.startswith(('zh', 'chinese')):
+        return 'zh-Hant' if any(s in tag for s in ('hant', '-tw', '-hk', '-mo', 'taiwan', 'hong kong', 'traditional')) else 'zh'
+    names = {'russian': 'ru', 'italian': 'it', 'japanese': 'ja', 'french': 'fr', 'german': 'de', 'spanish': 'es',
+             'dutch': 'nl', 'korean': 'ko', 'polish': 'pl', 'thai': 'th', 'portuguese': 'pt-BR'}
+    for name, code in names.items():
+        if tag.startswith(name):
+            return code
+    primary = tag.split('-')[0].split('.')[0]
+    if primary == 'pt':
+        return 'pt-BR'
+    return primary if primary in UI_LANGUAGES and len(primary) == 2 else None
+
+
+# Windows primary language ids (the low 10 bits of a LANGID) of the window languages.
+WINDOWS_PRIMARY = {LANG_RU: 'ru', LANG_IT: 'it', 0x11: 'ja', 0x0c: 'fr', 0x07: 'de', 0x0a: 'es', 0x13: 'nl', 0x12: 'ko',
+                   0x15: 'pl', 0x1e: 'th', 0x16: 'pt-BR'}
+
+
 def windows_ui_language():
-    """'ru' when the display language (Windows; elsewhere LC_ALL, LC_MESSAGES or LANG) is Russian, 'zh' when it is
-    Chinese, 'it' when it is Italian, else 'en'."""
+    """The window language for the display language (Windows; elsewhere LC_ALL, LC_MESSAGES or LANG): one of
+    UI_LANGUAGES, 'en' when the display language is none of them. Chinese is 'zh-Hant' for Taiwan, Hong Kong and Macao,
+    'zh' otherwise."""
     if os.name != 'nt':
-        loc = (os.environ.get('LC_ALL') or os.environ.get('LC_MESSAGES') or os.environ.get('LANG') or '').lower()
-        if loc.startswith('ru'):
-            return 'ru'
-        if loc.startswith('it'):
-            return 'it'
-        return 'zh' if loc.startswith(('zh', 'chinese')) else 'en'
+        loc = os.environ.get('LC_ALL') or os.environ.get('LC_MESSAGES') or os.environ.get('LANG') or ''
+        return ui_language_of(loc) or 'en'
     try:
         langid = ctypes.windll.kernel32.GetUserDefaultUILanguage()
     except (AttributeError, OSError):
         return 'en'
-    primary = langid & 0x3ff
-    if primary == LANG_RU:
-        return 'ru'
-    if primary == LANG_IT:
-        return 'it'
-    return 'zh' if primary == LANG_ZH else 'en'
+    primary, sub = langid & 0x3ff, langid >> 10
+    if primary == LANG_ZH:
+        return 'zh-Hant' if sub in (0x01, 0x03, 0x05) else 'zh'   # SUBLANG_CHINESE_TRADITIONAL, _HONGKONG, _MACAU
+    return WINDOWS_PRIMARY.get(primary, 'en')
 
 
 def default_game_language(ui):
-    return {'ru': 'ru', 'zh': 'zh-Hans', 'it': 'it'}.get(ui, 'en-US')
+    return {'zh': 'zh-Hans', 'pt-BR': 'pt-BR'}.get(ui, ui if ui in ('ru', 'it', 'ja', 'fr', 'de', 'es', 'nl', 'ko', 'zh-Hant') else 'en-US')   # pl, th: update 3.2.0 only
 
 
 def gib(n):

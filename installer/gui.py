@@ -2,10 +2,10 @@
 
 A front end over the CLI (docs/installer.md): it collects the game files, the keys file path, the game language and the
 install folder, runs `python -m installer ...` as a subprocess and shows its JSON events. Decisions live in guilogic.py;
-this file only draws. The window text is in installer/text/<en|ru|zh|it>.json under "ui.*" and "launcher.*" ids.
+this file only draws. The window text is in installer/text/<lang>.json (guilogic.py UI_LANGUAGES) under "ui.*" and "launcher.*" ids.
 
     --selftest [--shots DIR]   build every screen in each language and close by itself (PNG per screen with --shots)
-    --lang en|ru|zh|it         window language (default: the Windows display language)
+    --lang <code>              window language, one of guilogic.py UI_LANGUAGES (default: the Windows display language)
 
 Started by the launcher (installer/launcher/launcher.c: --base <DKB-Recomp> --launcher <exe>) the window also has a
 home screen: Play, the release check at start (off with the screen's tick box, --no-update-check or
@@ -41,7 +41,7 @@ from . import ini
 from . import layout as layouts
 from . import update
 from .runner import InstallError
-from .guilogic import (DKB_STEP_ORDER, INI_KEYS, NUP_SEP, DONE, FAILED, GAME_EXE, PENDING, RUNNING, SKIPPED, UI_LANGUAGES, Catalog, Form, Launcher, Model,
+from .guilogic import (DKB_STEP_ORDER, INI_KEYS, NUP_SEP, DONE, FAILED, GAME_EXE, PENDING, RUNNING, SKIPPED, UI_LANGUAGES, UI_LANGUAGE_NAMES, Catalog, Form, Launcher, Model,
                        Process, Settings, amount, default_dest, default_game_language, describe_event, ini_changes, ini_values, install_state,
                        libraries_failed, next_check_ms, parse_line, play_command, play_env, previous_version, release_page,
                        run_precompile, should_ask, update_status, warm_command, windows_ui_language, _run_precompile_proc)
@@ -57,6 +57,15 @@ RED, RED_TEXT, GREEN, GREEN_TEXT = '#c8281e', '#ff8a7a', '#3f8f3a', '#6fcf68'
 BRAND = 'DONKEY KONG BANANZA  ·  PC RECOMP'
 COLOR = {PENDING: MUTED, RUNNING: BANANA, DONE: GREEN_TEXT, SKIPPED: MUTED, FAILED: RED_TEXT}
 PAD = 14
+
+
+def ui_font_for(lang):
+    """The window font for a window language. On Windows, Segoe UI draws CJK and Thai through a fallback Tk cannot
+    measure, so those take their script's UI font."""
+    if os.name != 'nt':
+        return 'DejaVu Sans'
+    return {'zh': 'Microsoft YaHei UI', 'zh-Hant': 'Microsoft JhengHei UI', 'ja': 'Yu Gothic UI', 'ko': 'Malgun Gothic',
+            'th': 'Leelawadee UI'}.get(lang, 'Segoe UI')
 
 
 def apply_theme(root, ui_font):
@@ -222,9 +231,7 @@ class App:
             self.icon = tk.PhotoImage(file=str(png))
             root.iconphoto(True, self.icon)
         root.protocol('WM_DELETE_WINDOW', self.on_close)
-        self.ui_font = 'Segoe UI' if os.name == 'nt' else 'DejaVu Sans'
-        if self.cat.lang == 'zh' and os.name == 'nt':   # Segoe UI draws Chinese through a fallback Tk cannot
-            self.ui_font = 'Microsoft YaHei UI'
+        self.ui_font = ui_font_for(self.cat.lang)
         self.mono_font = 'Consolas' if os.name == 'nt' else 'DejaVu Sans Mono'
         apply_theme(root, self.ui_font)
 
@@ -243,11 +250,12 @@ class App:
         version.pack(side='left', padx=(10, 0), pady=(6, 0))
         sw = ttk.Frame(top, style='Header.TFrame')
         sw.pack(side='right')
+        # Fourteen languages do not fit as buttons: a list, each language under its own name.
         self.ui_var = tk.StringVar(value=self.cat.lang)
-        labels = {'zh': '中文'}   # the codes are Latin; Chinese reads better as itself
-        for code in UI_LANGUAGES:
-            ttk.Radiobutton(sw, text=labels.get(code, code.upper()), value=code, variable=self.ui_var,
-                            style='Toolbutton', command=self.switch_language).pack(side='left', padx=1)
+        self.ui_box = ttk.Combobox(sw, state='readonly', width=18, values=[UI_LANGUAGE_NAMES[c] for c in UI_LANGUAGES])
+        self.ui_box.set(UI_LANGUAGE_NAMES[self.cat.lang])
+        self.ui_box.bind('<<ComboboxSelected>>', self.pick_language)
+        self.ui_box.pack(side='left', padx=1)
         tk.Frame(root, height=4, bg=RED).pack(fill='x')   # the DK tie's red under the strip
         self.body = ttk.Frame(root, padding=PAD)
         self.body.pack(fill='both', expand=True)
@@ -330,8 +338,18 @@ class App:
             self.refresh_update()
         self.render_log()
 
+    def pick_language(self, _event=None):
+        self.ui_var.set(UI_LANGUAGES[self.ui_box.current()])
+        self.switch_language()
+
     def switch_language(self):
         self.cat.set_language(self.ui_var.get())
+        if hasattr(self, 'ui_box'):
+            self.ui_box.set(UI_LANGUAGE_NAMES[self.cat.lang])
+        font = ui_font_for(self.cat.lang)
+        if font != self.ui_font:   # a script Segoe UI does not draw: the styles take that script's font
+            self.ui_font = font
+            apply_theme(self.root, font)
         code = self.selected_lang()
         self.retext()
         self.vars['lang'].set(self.lang_label(code))

@@ -10,10 +10,8 @@
 #define CMD_CHARS 8192
 #define TEXT_CHARS 2048
 
-extern int russian;
-extern int chinese;
-extern int italian;
-#define T(id) (chinese ? LAUNCHER_##id##_ZH : italian ? LAUNCHER_##id##_IT : russian ? LAUNCHER_##id##_RU : LAUNCHER_##id##_EN)
+extern int launcher_lang;   /* the window language's index in the LAUNCHER_* arrays (guilogic.py UI_LANGUAGES) */
+#define T(id) (LAUNCHER_##id[launcher_lang])
 
 /* tmpl with each {name} replaced by its value (pairs: name, value, ..., NULL); other text is copied as it is */
 void fill(wchar_t *out, size_t cap, const wchar_t *tmpl, const wchar_t *const *pairs);
