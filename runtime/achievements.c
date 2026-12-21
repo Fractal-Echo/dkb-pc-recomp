@@ -26,6 +26,19 @@
 //   (DonZain in the stage files) "DonZainLv1Save" and "DonZainLv2Save". The Radiance Layer's stage (Desert) holds one
 //   boss on that list, Poppy Kong's last fight (PoppyKongLv2), and Grumpy Kong's last fight there is DonZainLv2Save.
 // - "Money", an Int64, is the gold the player holds times 1000 (the HUD showed 4688,60 for 4688600).
+// - A struct of GameDataList whose name is not known (hash 0x862d7315) holds one Bool per challenge door
+//   (DoorChallengeCourse, RandomShelter, DoorBonusStage), keyed by the hash of the door's Id, true once what is behind
+//   it is beaten. The 50 DoorChallengeCourse doors that are not stand-ins (IsDummy) are the 50 challenge courses
+//   ("Challenge Course ruins" in the game's text); a door's Index is its course's place in the layer's
+//   ChallengeCourseList, which places the four 2D courses (the Countries).
+// - Each gem is a struct "BananamondList.<guid>" (the gem object's Guid) whose Bool IsBroken turns true once the player
+//   has it. Each Quiztone and Smashintone names the gem it gives in its Links; the gem in DK's treehouse is Nostalgia
+//   Country's one hanging gem.
+// - "IsClearTrial", a BoolArray of five (one per elder; the elders' statue event, StoneStatue.bfevfl, reads it), is
+//   taken as the Bananza Rehearsals beaten. No player save so far has done one, so only "all five" is used.
+// - "VoxelDestruction" holds a struct per terrain type (370 on 1.0.0) whose Float is the m³ of it smashed, the number
+//   the Collection List's smash page shows with its marks at 10,000, 50,000 and 100,000 m³; it stops near 100,000.
+// - DK Artist time is not in the save: it is timed from the stage opens (ach_file_opened).
 // - Rescuing Odd Rock is part of Ingot Isle and beating Void Kong part of The Junction, so those two come with leaving
 //   that layer, as layer_01_dive and layer_08_dive do.
 // Value types follow the Bool section in Tears of the Kingdom's order, each started by a pair with hash 0: BoolArray is
@@ -110,15 +123,33 @@ enum { N_FOSSIL = 13, FOSSIL = 32 };
 // Progress and event bits read from the save as they are (STYLE + k: PlayerStyle entry k), and the event bits
 // events_of derives from the layers.
 enum { STYLE = 48, N_STYLE = 5, BOSS_POPPY = 53, BOSS_GRUMPY = 54, GOLD = 55, ODD_ROCK = 56, BOSS_VOID = 57 };
-#define SAVE_BITS (FOSSIL_BITS | ((1ll << N_STYLE) - 1) << STYLE | 1ll << BOSS_POPPY | 1ll << BOSS_GRUMPY | 1ll << GOLD)
+// Progress and event bits from the challenge doors and the gems: COUNTRY + k the 2D course COUNTRIES[k] beaten,
+// TREEHOUSE the gem in DK's treehouse, RUINS every challenge course beaten, QUIZ every Quiztone's gem, SMASH every
+// Smashintone's gem, REHEARSALS every elder's Bananza Rehearsal (IsClearTrial), SMASH_100K 100,000 m³ of one terrain.
+enum { COUNTRY = 18, N_COUNTRY = 4, TREEHOUSE = 22, RUINS = 23, QUIZ = 24, SMASH = 25, REHEARSALS = 26, SMASH_100K = 27 };
+#define SAVE_BITS (FOSSIL_BITS | ((1ll << N_STYLE) - 1) << STYLE | 1ll << BOSS_POPPY | 1ll << BOSS_GRUMPY | 1ll << GOLD | \
+                   ((1ll << N_COUNTRY) - 1) << COUNTRY | 1ll << TREEHOUSE | 1ll << RUINS | 1ll << QUIZ | 1ll << SMASH | \
+                   1ll << REHEARSALS | 1ll << SMASH_100K)
 static const char *const STYLE_EVENT[N_STYLE] = {"bananza_kong", "bananza_zebra", "bananza_ostrich", "bananza_snake",
                                                  "bananza_elephant"};
+// The four 2D challenge courses: the layer's stage and the Index of their DoorChallengeCourse, which is the course's
+// place in the layer's ChallengeCourseList (LevelInfo.alsarc, <layer>.ss__LevelInfo): StandardAthletic_2DStage,
+// CannonBarrelThorn_2DStage, MinecartCoaster_2DStage and DamageBallSlope_2DStage.
+static const struct { const char *stage; uint32_t index; const char *event; } COUNTRIES[N_COUNTRY] = {
+    {"Hill", 3, "country_nostalgia"}, {"Forest", 0, "country_bramble"}, {"Resort", 0, "country_minecart"},
+    {"Desert", 2, "country_arcade"}};
 
-// A Bool of the save the events read: a checkpoint (layer: its layer) or a fossil's IsGet (layer: FOSSIL + k).
+// A Bool of the save the events read and what it says (layer): a checkpoint (its layer), a fossil's IsGet (FOSSIL + k),
+// a challenge door's flag (K_RUIN, or COUNTRY + k for a 2D course, which is a ruin too), a Quiztone's or Smashintone's
+// gem (K_QUIZ, K_SMASH) or the treehouse gem (TREEHOUSE).
+enum { K_RUIN = 64, K_QUIZ, K_SMASH };
 typedef struct { uint32_t hash; int layer; } Checkpoint;
 static Checkpoint *cps;
 static size_t ncps;
 static int fossils_in[N_FOSSIL];   // the fossils each fossil layer has
+static int ruins_in, quiz_in, smash_in;   // the challenge doors, Quiztones and Smashintones found
+static uint32_t *smashed;   // VoxelDestruction's Floats: the m³ smashed of each terrain type, sorted
+static size_t nsmashed;
 static uint32_t *radiance;          // the hashes of the guids in the Radiance Layer's stage file, sorted
 static size_t nradiance;
 static volatile int32_t index_state;   // 0 not started, 1 building, 2 built, -1 failed (no layer achievements)
@@ -133,8 +164,9 @@ static int by_u32(const void *a, const void *b) {
     return x < y ? -1 : x > y;
 }
 
-// ---- just enough BYML (version 2 and later, either byte order) to read GameDataList's CheckPointList struct.
-typedef struct { const uint8_t *d; size_t n; int be; uint32_t keys; } Byml;
+// ---- just enough BYML (version 2 and later, either byte order) to read GameDataList's structs and the stage files'
+// objects.
+typedef struct { const uint8_t *d; size_t n; int be; uint32_t keys, strs; } Byml;
 
 static uint32_t b32(const Byml *b, size_t o) {
     if (o > b->n || b->n - o < 4) return 0;
@@ -176,9 +208,34 @@ static int at(const Byml *b, uint32_t o, uint32_t n, uint32_t i, uint32_t *value
     return b->d[o + 4 + i];
 }
 
-// The member hashes the struct `name` declares (CheckPointList: its Bools; FossilList: each fossil's struct), sorted,
-// from the newest GameDataList in the RomFS; NULL if none.
-static uint32_t *struct_members(const char *name, size_t *count) {
+// String i of the string table, or NULL when it is not there.
+static const char *str(const Byml *b, uint32_t i) {
+    uint32_t n;
+    if (node(b, b->strs, &n) != 0xC2 || i >= n) return NULL;
+    size_t s = (size_t)b->strs + b32(b, (size_t)b->strs + 4 + 4ull * i);
+    return s < b->n && memchr(b->d + s, 0, b->n - s) ? (const char *)b->d + s : NULL;
+}
+
+// The string value of key in the dictionary at o, or NULL.
+static const char *get_str(const Byml *b, uint32_t o, const char *key) {
+    uint32_t v;
+    return get(b, o, key, &v) == 0xA0 ? str(b, v) : NULL;
+}
+
+typedef struct { uint32_t key, value; } Pair;
+
+static int by_key(const void *a, const void *b) {
+    uint32_t x = ((const Pair *)a)->key, y = ((const Pair *)b)->key;
+    return x < y ? -1 : x > y;
+}
+
+static int by_value(const void *a, const void *b) {
+    uint32_t x = ((const Pair *)a)->value, y = ((const Pair *)b)->value;
+    return x < y ? -1 : x > y;
+}
+
+// The newest GameDataList in the RomFS, decompressed, and its Data dictionary; NULL if none.
+static uint8_t *gdl_load(Byml *b, uint32_t *data) {
     const char *best = NULL;
     for (uint64_t i = 0; i < romfs_file_count(); i++) {
         const char *p = romfs_entry(i, NULL, NULL);
@@ -191,27 +248,93 @@ static uint32_t *struct_members(const char *name, size_t *count) {
     uint8_t *z = best ? romfs_load(best, &zn) : NULL;
     unsigned long long raw = z ? ZSTD_getFrameContentSize(z, zn) : 0;
     uint8_t *d = z && raw && raw < (256ull << 20) ? malloc((size_t)raw) : NULL;
-    uint32_t *out = NULL;
+    if (d && (ZSTD_decompress(d, (size_t)raw, z, zn) != raw || raw < 16 || (d[0] != 'B' && d[0] != 'Y'))) free(d), d = NULL;
+    free(z);
+    if (!d) return NULL;
+    *b = (Byml){d, (size_t)raw, d[0] == 'B', 0, 0};
+    b->keys = b32(b, 4);
+    if (get(b, b32(b, 12), "Data", data) != 0xC1) free(d), d = NULL;
+    return d;
+}
+
+// The (Hash, Value) pairs of the struct in the array structs (n entries) whose Hash is want, sorted by order; NULL if
+// none.
+static Pair *find_struct(const Byml *b, uint32_t structs, uint32_t n, uint32_t want,
+                         int (*order)(const void *, const void *), size_t *count) {
+    uint32_t el, k, v, dv, nv;
+    Pair *out = NULL;
     *count = 0;
-    if (!d || ZSTD_decompress(d, (size_t)raw, z, zn) != raw || raw < 16 || (d[0] != 'B' && d[0] != 'Y')) goto done;
-    Byml b = {d, (size_t)raw, d[0] == 'B', 0};
-    b.keys = b32(&b, 4);
-    uint32_t root = b32(&b, 12), data, structs, n, el, v, dv, nv;
-    if (get(&b, root, "Data", &data) != 0xC1 || get(&b, data, "Struct", &structs) != 0xC0 ||
-        node(&b, structs, &n) != 0xC0)
-        goto done;
-    const uint32_t want = mmh3(name, strlen(name));
     for (uint32_t i = 0; i < n; i++) {
-        if (at(&b, structs, n, i, &el) != 0xC1 || !get(&b, el, "Hash", &v) || v != want) continue;
-        if (get(&b, el, "DefaultValue", &dv) != 0xC0 || node(&b, dv, &nv) != 0xC0 || !(out = malloc(4ull * nv + 4)))
+        if (at(b, structs, n, i, &el) != 0xC1 || !get(b, el, "Hash", &v) || v != want) continue;
+        if (get(b, el, "DefaultValue", &dv) != 0xC0 || node(b, dv, &nv) != 0xC0 ||
+            !(out = malloc(sizeof *out * (nv + 1ull))))
             break;
         for (uint32_t j = 0; j < nv; j++)
-            if (at(&b, dv, nv, j, &el) == 0xC1 && get(&b, el, "Value", &v)) out[(*count)++] = v;
-        qsort(out, *count, 4, by_u32);
+            if (at(b, dv, nv, j, &el) == 0xC1 && get(b, el, "Hash", &k) && get(b, el, "Value", &v))
+                out[(*count)++] = (Pair){k, v};
+        qsort(out, *count, sizeof *out, order);
         break;
     }
+    return out;
+}
+
+// The members of the struct whose name hashes to want, in the newest GameDataList in the RomFS: (Hash, Value) pairs,
+// sorted by order (by_key or by_value); NULL if none. CheckPointList: the Bools' hashes as values; FossilList: each
+// fossil's struct; the challenge doors' struct: each door's Bool, keyed by the hash of the door's Id.
+static Pair *struct_members(uint32_t want, int (*order)(const void *, const void *), size_t *count) {
+    Byml b;
+    uint32_t data, structs, n;
+    uint8_t *d = gdl_load(&b, &data);
+    Pair *out = NULL;
+    *count = 0;
+    if (d && get(&b, data, "Struct", &structs) == 0xC0 && node(&b, structs, &n) == 0xC0)
+        out = find_struct(&b, structs, n, want, order, count);
+    free(d);
+    return out;
+}
+
+// The Floats one level down the struct want (VoxelDestruction: one struct per terrain type, whose Float is the m³
+// smashed), sorted; NULL if none.
+static uint32_t *struct_floats(uint32_t want, size_t *count) {
+    Byml b;
+    uint32_t data, structs, floats, n, nf, el, v;
+    uint8_t *d = gdl_load(&b, &data);
+    uint32_t *out = NULL, *fl = NULL;
+    size_t nsub = 0, k = 0;
+    Pair *sub = NULL;
+    *count = 0;
+    if (!d || get(&b, data, "Struct", &structs) != 0xC0 || node(&b, structs, &n) != 0xC0 ||
+        get(&b, data, "Float", &floats) != 0xC0 || node(&b, floats, &nf) != 0xC0 ||
+        !(sub = find_struct(&b, structs, n, want, by_value, &nsub)) || !(fl = malloc(4ull * nf + 4)))
+        goto done;
+    for (uint32_t i = 0; i < nf; i++)   // every Float GameDataList declares
+        if (at(&b, floats, nf, i, &el) == 0xC1 && get(&b, el, "Hash", &v)) fl[k++] = v;
+    qsort(fl, k, 4, by_u32);
+    size_t cap = 0;
+    for (uint32_t i = 0; i < n; i++) {   // one pass over the structs: those want lists as its members
+        uint32_t h, dv, nv, el2;
+        Pair key = {0, 0};
+        if (at(&b, structs, n, i, &el) != 0xC1 || !get(&b, el, "Hash", &h)) continue;
+        key.value = h;
+        if (!bsearch(&key, sub, nsub, sizeof key, by_value) || get(&b, el, "DefaultValue", &dv) != 0xC0 ||
+            node(&b, dv, &nv) != 0xC0)
+            continue;
+        for (uint32_t j = 0; j < nv; j++) {
+            if (at(&b, dv, nv, j, &el2) != 0xC1 || !get(&b, el2, "Value", &v) || !bsearch(&v, fl, k, 4, by_u32)) continue;
+            if (*count == cap) {
+                uint32_t *grown = realloc(out, 4 * (cap = cap ? cap * 2 : 512));
+                if (!grown) {
+                    free(out), out = NULL, *count = 0;
+                    goto done;
+                }
+                out = grown;
+            }
+            out[(*count)++] = v;
+        }
+    }
+    if (out) qsort(out, *count, 4, by_u32);
 done:
-    free(d), free(z);
+    free(sub), free(fl), free(d);
     return out;
 }
 
@@ -233,31 +356,119 @@ static int add_entry(size_t *cap, uint32_t hash, int layer) {
     return 1;
 }
 
+// What a walk through a stage file's objects adds to the index: the stage (an index of STAGES, or -1 for Nostalgia
+// Country's course) and the challenge doors' struct.
+typedef struct { size_t *cap; int stage; const Pair *doors; size_t ndoors; } Walk;
+
+// A gem's Bool "BananamondList.<guid>.IsBroken", true once the player has it; the guid is the gem object's Guid.
+static void add_gem(const Byml *b, uint32_t o, int kind, Walk *w) {
+    const char *guid = get_str(b, o, "Guid");
+    char name[64];
+    if (guid && strlen(guid) == 36) add_entry(w->cap, mmh3(name, snprintf(name, sizeof name, "BananamondList.%s.IsBroken", guid)), kind);
+}
+
+// One placed object (the dictionary at o, ObjectName name): a challenge door, a Quiztone or Smashintone with the gem it
+// gives (inline in its Links), or Nostalgia Country's hanging gem, the one in DK's treehouse at the start.
+static void add_object(const Byml *b, uint32_t o, const char *name, Walk *w) {
+    uint32_t v, links, gems, n, el;
+    if (w->stage >= 0 && !strcmp(name, "DoorChallengeCourse")) {
+        const char *id = get_str(b, o, "Id");
+        if ((get(b, o, "IsDummy", &v) == 0xD0 && v) || !id || strlen(id) != 36) return;   // stand-ins never open
+        Pair key = {mmh3(id, 36), 0}, *door = w->doors ? bsearch(&key, w->doors, w->ndoors, sizeof key, by_key) : NULL;
+        if (!door) return;
+        int kind = K_RUIN, t = get(b, o, "Index", &v);
+        for (int k = 0; k < N_COUNTRY; k++)
+            if ((t == 0xD1 || t == 0xD3) && v == COUNTRIES[k].index && !strcmp(STAGES[w->stage].stage, COUNTRIES[k].stage))
+                kind = COUNTRY + k;
+        add_entry(w->cap, door->value, kind);
+    } else if (w->stage >= 0 && (!strcmp(name, "Npc2VoxelQuizChan") || !strcmp(name, "Npc2VoxelBreakAchievement"))) {
+        if (get(b, o, "Links", &links) != 0xC1 || get(b, links, "BananamondSub", &gems) != 0xC0 || node(b, gems, &n) != 0xC0)
+            return;
+        for (uint32_t i = 0; i < n; i++)
+            if (at(b, gems, n, i, &el) == 0xC1) add_gem(b, el, name[9] == 'Q' ? K_QUIZ : K_SMASH, w);
+    } else if (w->stage < 0 && !strcmp(name, "BananamondSubHang")) {
+        add_gem(b, o, TREEHOUSE, w);
+    }
+}
+
+// Every dictionary with an ObjectName under the node at o.
+static void walk(const Byml *b, uint32_t o, int depth, Walk *w) {
+    uint32_t n, v;
+    int t = node(b, o, &n);
+    if ((t != 0xC0 && t != 0xC1) || depth > 32) return;
+    const char *name = t == 0xC1 ? get_str(b, o, "ObjectName") : NULL;
+    if (name) add_object(b, o, name, w);
+    for (uint32_t i = 0; i < n; i++) {
+        int et;
+        if (t == 0xC0) et = at(b, o, n, i, &v);
+        else if ((size_t)o + 12 + 8ull * i <= b->n) et = b->d[o + 7 + 8ull * i], v = b32(b, (size_t)o + 8 + 8ull * i);
+        else break;
+        if (et == 0xC0 || et == 0xC1) walk(b, v, depth + 1, w);
+    }
+}
+
+// The objects of every little-endian BYML in a stage file (a SARC of BYMLs, found by their "YB" headers).
+static void walk_stage(const uint8_t *d, size_t n, Walk *w) {
+    for (size_t i = 0; i + 16 <= n; i++) {
+        if (d[i] != 'Y' || d[i + 1] != 'B' || d[i + 2] < 2 || d[i + 2] > 10 || d[i + 3]) continue;
+        Byml b = {d + i, n - i, 0, 0, 0};
+        uint32_t c, root;
+        b.keys = b32(&b, 4), b.strs = b32(&b, 8), root = b32(&b, 12);
+        if (node(&b, b.keys, &c) == 0xC2 && node(&b, b.strs, &c) == 0xC2) walk(&b, root, 0, w);
+    }
+}
+
+// A stage file, decompressed; NULL when it is not in the RomFS.
+static uint8_t *load_stage(const char *path, size_t *size) {
+    uint64_t n = 0;
+    uint8_t *z = romfs_load(path, &n);
+    unsigned long long raw = z ? ZSTD_getFrameContentSize(z, n) : 0;
+    uint8_t *b = z && raw < (256ull << 20) && raw ? malloc((size_t)raw) : NULL;
+    if (b && ZSTD_decompress(b, (size_t)raw, z, n) != raw) free(b), b = NULL;
+    free(z);
+    *size = b ? (size_t)raw : 0;
+    if (!b) rt_log("achievements: cannot read %s; its achievements stay locked", path);
+    return b;
+}
+
 // The checkpoints and the fossils, with their layers: every guid in each layer's stage file whose CheckPointList flag or
 // FossilList struct GameDataList declares. The stage files hold the guids of every object, so an unchecked guid could
-// share its hash with an unrelated flag (three do on 1.0.0). 2 when built, -1 when there is nothing to go by.
+// share its hash with an unrelated flag (three do on 1.0.0). Then the challenge doors, the Quiztones' and Smashintones'
+// gems and the treehouse gem, from the objects themselves. 2 when built, -1 when there is nothing to go by.
 static int build_index(void) {
-    size_t nflags = 0, nfossils = 0, cap = 0;
-    uint32_t *flags = struct_members("CheckPointList", &nflags);
-    uint32_t *fossils = struct_members("FossilList", &nfossils);
+    size_t nflags = 0, nfossils = 0, ndoors = 0, cap = 0;
+    Pair *flags = struct_members(mmh3("CheckPointList", 14), by_value, &nflags);
+    Pair *fossils = struct_members(mmh3("FossilList", 10), by_value, &nfossils);
+    // The challenge doors' struct (the name is not known; this is its hash): one Bool per DoorChallengeCourse,
+    // RandomShelter and DoorBonusStage, keyed by the hash of the door's Id, true once the player beat what is behind it.
+    // On players' saves a course's door is true whenever the player has any of its gems, and every door is on a save
+    // with every course done; a City Smash course beaten under the score for a gem is true with no gem.
+    Pair *doors = struct_members(0x862d7315u, by_key, &ndoors);
+    free(smashed);
+    smashed = struct_floats(mmh3("VoxelDestruction", 16), &nsmashed);
     if (!flags || !nflags) {
         rt_log("achievements: no CheckPointList in GameDataList; the layer achievements stay locked");
-        free(flags), free(fossils);
+        free(flags), free(fossils), free(doors);
         return -1;
     }
-    for (size_t s = 0; s < sizeof STAGES / sizeof *STAGES; s++) {
+    int missing = 0;
+    for (int s = 0; s <= (int)(sizeof STAGES / sizeof *STAGES); s++) {
         char path[128];
-        snprintf(path, sizeof path, "StageData/%sLevelStage.alsarc.zs", STAGES[s].stage);
-        uint64_t n = 0;
-        uint8_t *z = romfs_load(path, &n);
-        unsigned long long raw = z ? ZSTD_getFrameContentSize(z, n) : 0;
-        uint8_t *b = z && raw < (256ull << 20) && raw ? malloc((size_t)raw) : NULL;
-        if (!b || ZSTD_decompress(b, (size_t)raw, z, n) != raw) {
-            rt_log("achievements: cannot read %s; the layer achievements of that stage stay locked", path);
-            free(b), free(z);
+        int last = s == (int)(sizeof STAGES / sizeof *STAGES);   // Nostalgia Country's course, after the layers
+        if (last) snprintf(path, sizeof path, "StageData/StandardAthletic_2DStage.alsarc.zs");
+        else snprintf(path, sizeof path, "StageData/%sLevelStage.alsarc.zs", STAGES[s].stage);
+        size_t raw;
+        uint8_t *b = load_stage(path, &raw);
+        if (!b) {   // the "every X" targets would shrink to what loaded: leave those locked
+            missing = 1;
             continue;
         }
-        free(z);
+        Walk w = {&cap, last ? -1 : s, doors, ndoors};
+        walk_stage(b, raw, &w);
+        if (last) {
+            free(b);
+            continue;
+        }
         char name[16 + 37] = "CheckPointList.", fossil[12 + 37 + 6] = "FossilList.";
         size_t rcap = 0;
         for (size_t i = 0; i + 36 <= raw; i++) {
@@ -270,12 +481,12 @@ static int build_index(void) {
                 if (nradiance < rcap) radiance[nradiance++] = mmh3(b + i, 36);
             }
             memcpy(name + 15, b + i, 36);
-            uint32_t h = mmh3(name, 51);
-            if (bsearch(&h, flags, nflags, 4, by_u32) && !add_entry(&cap, h, STAGES[s].layer)) break;
+            Pair h = {0, mmh3(name, 51)};
+            if (bsearch(&h, flags, nflags, sizeof h, by_value) && !add_entry(&cap, h.value, STAGES[s].layer)) break;
             if (STAGES[s].fossil >= 0 && fossils) {
                 memcpy(fossil + 11, b + i, 36);
-                uint32_t f = mmh3(fossil, 47);
-                if (bsearch(&f, fossils, nfossils, 4, by_u32)) {
+                Pair f = {0, mmh3(fossil, 47)};
+                if (bsearch(&f, fossils, nfossils, sizeof f, by_value)) {
                     memcpy(fossil + 47, ".IsGet", 6);
                     if (!add_entry(&cap, mmh3(fossil, 53), FOSSIL + STAGES[s].fossil)) break;
                 }
@@ -284,19 +495,25 @@ static int build_index(void) {
         }
         free(b);
     }
-    free(flags), free(fossils);
+    free(flags), free(fossils), free(doors);
     if (nradiance) qsort(radiance, nradiance, 4, by_u32);
     size_t kept = 0, ncheck = 0, nfound = 0;
     if (ncps) qsort(cps, ncps, sizeof *cps, by_hash);
     for (size_t i = 0; i < ncps; i++) {   // a guid can occur more than once in a stage file
         if (kept && cps[kept - 1].hash == cps[i].hash) continue;
         cps[kept++] = cps[i];
-        if (cps[i].layer >= FOSSIL) fossils_in[cps[i].layer - FOSSIL]++, nfound++;
-        else ncheck++;
+        int k = cps[i].layer;
+        if (k >= FOSSIL && k < FOSSIL + N_FOSSIL) fossils_in[k - FOSSIL]++, nfound++;
+        else if (k == K_RUIN || (k >= COUNTRY && k < COUNTRY + N_COUNTRY)) ruins_in++;
+        else if (k == K_QUIZ) quiz_in++;
+        else if (k == K_SMASH) smash_in++;
+        else if (k < L_N) ncheck++;
     }
     ncps = kept;
+    if (missing) ruins_in = quiz_in = smash_in = 0;
     rt_log("achievements: %zu of the %zu checkpoints and %zu of the %zu fossils GameDataList declares found in the "
-           "layers' stages", ncheck, nflags, nfound, nfossils);
+           "layers' stages; %d challenge doors, %d Quiztones, %d Smashintones, %zu terrain types", ncheck, nflags, nfound,
+           nfossils, ruins_in, quiz_in, smash_in, nsmashed);
     return ncheck ? 2 : -1;
 }
 
@@ -309,9 +526,10 @@ static void index_thread(void *arg) {
 
 // What a slot's progress.sav reached: one bit per layer with an activated checkpoint, bit L_N when the story ended,
 // bit FOSSIL + k when every fossil of fossil layer k is collected, STYLE + k for each Bananza, BOSS_POPPY and
-// BOSS_GRUMPY for the Radiance Layer's bosses and GOLD at 10,000 gold or more.
-// -1 when the file is missing or not a GameData save this reader knows.
-static int64_t progress_of(const char *path) {
+// BOSS_GRUMPY for the Radiance Layer's bosses, GOLD at 10,000 gold or more, COUNTRY + k and TREEHOUSE as they are and
+// RUINS, QUIZ and SMASH when every one is done. got, when given, receives how many doors, Quiztone gems and
+// Smashintone gems the save has. -1 when the file is missing or not a GameData save this reader knows.
+static int64_t progress_of(const char *path, int got_out[3]) {
     uint64_t n = 0;
     uint8_t *b = plat_file_read(path, &n);
     int64_t mask = -1;
@@ -320,8 +538,8 @@ static int64_t progress_of(const char *path) {
     memcpy(&magic, b, 4), memcpy(&end, b + 8, 4);
     if (magic != 0x01020304u || end < 0x28 || end > n) goto done;
     const uint32_t is_clear = mmh3("IsClear", 7), style = mmh3("PlayerStyle", 11), boss = mmh3("Boss", 4),
-                   money = mmh3("Money", 5);
-    int got[N_FOSSIL] = {0}, section = 0;
+                   money = mmh3("Money", 5), trials = mmh3("IsClearTrial", 12);
+    int got[N_FOSSIL] = {0}, section = 0, ruins = 0, quiz = 0, smash = 0;
     mask = 0;
     for (uint32_t o = 0x28; o + 8 <= end; o += 8) {
         uint32_t h, v, count;
@@ -334,6 +552,11 @@ static int64_t progress_of(const char *path) {
             memcpy(&count, b + v, 4);
             for (uint32_t k = 0; k < N_STYLE && k < count && v + 4 + k / 8 < n; k++)
                 if (b[v + 4 + k / 8] >> (k % 8) & 1) mask |= 1ll << (STYLE + k);
+        } else if (section == 1 && h == trials && v <= n - 4) {   // the five elders' rehearsals, all of them
+            memcpy(&count, b + v, 4);
+            uint32_t k = 0;
+            while (k < count && v + 4 + k / 8 < n && b[v + 4 + k / 8] >> (k % 8) & 1) k++;
+            if (count && k == count) mask |= 1ll << REHEARSALS;
         } else if (section == 17 && h == boss && v <= n - 4) {
             memcpy(&count, b + v, 4);
             for (uint32_t k = 0; k < count && v + 4 + 64ull * (k + 1) <= n; k++) {
@@ -348,14 +571,28 @@ static int64_t progress_of(const char *path) {
             memcpy(&gold, b + v, 8);
             if (gold >= 10000 * 1000ll) mask |= 1ll << GOLD;
         }
+        if (section == 4 && nsmashed && bsearch(&h, smashed, nsmashed, 4, by_u32)) {
+            float m3;
+            memcpy(&m3, &v, 4);
+            if (m3 >= 100000.0f) mask |= 1ll << SMASH_100K;
+        }
         if (section || !v) continue;
         if (h == is_clear) mask |= 1ll << L_N;
         Checkpoint key = {h, 0}, *c = ncps ? bsearch(&key, cps, ncps, sizeof *cps, by_hash) : NULL;
-        if (c && c->layer >= FOSSIL) got[c->layer - FOSSIL]++;
-        else if (c) mask |= 1ll << c->layer;
+        int k = c ? c->layer : -1;
+        if (k >= FOSSIL && k < FOSSIL + N_FOSSIL) got[k - FOSSIL]++;
+        else if (k == K_RUIN) ruins++;
+        else if (k >= COUNTRY && k < COUNTRY + N_COUNTRY) ruins++, mask |= 1ll << k;
+        else if (k == K_QUIZ) quiz++;
+        else if (k == K_SMASH) smash++;
+        else if (k >= 0) mask |= 1ll << k;   // a layer, or TREEHOUSE
     }
     for (int k = 0; k < N_FOSSIL; k++)
         if (fossils_in[k] && got[k] >= fossils_in[k]) mask |= 1ll << (FOSSIL + k);
+    if (ruins_in && ruins >= ruins_in) mask |= 1ll << RUINS;
+    if (quiz_in && quiz >= quiz_in) mask |= 1ll << QUIZ;
+    if (smash_in && smash >= smash_in) mask |= 1ll << SMASH;
+    if (got_out) got_out[0] = ruins, got_out[1] = quiz, got_out[2] = smash;
 done:
     free(b);
     return mask;
@@ -401,16 +638,52 @@ static void fire(int64_t ev, int earlier) {
         }
     for (int k = 0; k < N_STYLE; k++)
         if (ev >> (STYLE + k) & 1) ach_event(STYLE_EVENT[k], earlier);
+    for (int k = 0; k < N_COUNTRY; k++)
+        if (ev >> (COUNTRY + k) & 1) ach_event(COUNTRIES[k].event, earlier);
     static const struct { int bit; const char *name; } ONE[] = {
         {ODD_ROCK, "odd_rock_friend"}, {BOSS_VOID, "boss_void_mid"}, {BOSS_POPPY, "boss_poppy_final"},
-        {BOSS_GRUMPY, "boss_grumpy_final"}, {GOLD, "gold_10000"}};
+        {BOSS_GRUMPY, "boss_grumpy_final"}, {GOLD, "gold_10000"}, {TREEHOUSE, "gem_treehouse"},
+        {RUINS, "ruins_all"}, {QUIZ, "quiz_all"}, {SMASH, "smashintone_all"}, {REHEARSALS, "rehearsals_all"},
+        {SMASH_100K, "smash_100k"}};
     for (size_t i = 0; i < sizeof ONE / sizeof *ONE; i++)
         if (ev >> ONE[i].bit & 1) ach_event(ONE[i].name, earlier);
 }
 
+// DK Artist is its own stage, StageData/SculptureSceneStage (the title screen's + button opens it; checked on 1.0.0):
+// the time from opening it to the next stage opened is time in DK Artist, added up over the session for artist_20min.
+// ponytail: the title screen opens no stage, so time idle there after leaving DK Artist counts until a game loads, and
+// a session's time is not kept for the next one; a per-player total in a file would fix the second.
+enum { ARTIST_MS = 20 * 60 * 1000 };
+static int64_t artist_since, artist_total;   // ms of plat_now_ms; since is 0 outside DK Artist
+
+static void artist_note(const char *path, int64_t now) {
+    if (!path || !strstr(path, "StageData/") || !strstr(path, ".alsarc")) return;
+    int in = strstr(path, "/SculptureSceneStage.") != NULL;
+    // Any thread opens files. Leaving takes since with one exchange, so two openers cannot both add the stint, and
+    // clears it before adding, so artist_ms reading in between undercounts for a frame instead of counting it twice.
+    if (in) {
+        int64_t zero = 0;
+        __atomic_compare_exchange_n(&artist_since, &zero, now ? now : 1, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+    } else {
+        int64_t since = __atomic_exchange_n(&artist_since, 0, __ATOMIC_SEQ_CST);
+        if (since) __atomic_fetch_add(&artist_total, now - since, __ATOMIC_SEQ_CST);
+    }
+}
+
+// The time in DK Artist so far, at now.
+static int64_t artist_ms(int64_t now) {
+    int64_t since = __atomic_load_n(&artist_since, __ATOMIC_SEQ_CST);
+    return __atomic_load_n(&artist_total, __ATOMIC_SEQ_CST) + (since ? now - since : 0);
+}
+
+// Every file open (input.c input_file_opened, the game's file-open thread).
+void ach_file_opened(const char *path) { artist_note(path, (int64_t)plat_now_ms()); }
+
 void ach_frame(void) {
     rl_ach_frame();
     if (!ach_on) return;
+    static int artist_sent;
+    if (!artist_sent && artist_ms((int64_t)plat_now_ms()) >= ARTIST_MS) artist_sent = 1, ach_event("artist_20min", 0);
     if (!index_state && plat_cas32(&index_state, 1, 0) == 0 && !plat_thread_spawn(index_thread, NULL, "ach-index", 0))
         plat_xchg32(&index_state, -1);
     int64_t earlier = __atomic_exchange_n(&pending_earlier, 0, __ATOMIC_SEQ_CST);
@@ -438,13 +711,13 @@ void ach_save_commit(const char *old_root, const char *new_root) {
     for (int slot = 0; slot < 16; slot++) {
         char path[1200];
         snprintf(path, sizeof path, "%s/%d/progress.sav", new_root, slot);
-        int64_t now = progress_of(path);
+        int64_t now = progress_of(path, NULL);
         if (now < 0) continue;
         if (!(seen >> slot & 1)) {
             int64_t before = -1;
             if (old_root) {
                 snprintf(path, sizeof path, "%s/%d/progress.sav", old_root, slot);
-                before = progress_of(path);
+                before = progress_of(path, NULL);
             }
             if (before == now) continue;
             seen |= 1u << slot;
@@ -476,6 +749,7 @@ int ach_selftest(void) {
         {L(L_LAGOON) | FOSSIL_BITS, L(L_INGOT) | FOSSIL_BITS | L(ODD_ROCK)},   // every fossil
         {L(L_INGOT) | L(STYLE) | L(GOLD), L(STYLE) | L(GOLD)},   // the save's own bits pass through as they are
         {L(L_LAGOON) | (SAVE_BITS & ~FOSSIL_BITS), L(L_INGOT) | L(ODD_ROCK) | (SAVE_BITS & ~FOSSIL_BITS)},
+        {L(L_INGOT) | L(COUNTRY + 3) | L(RUINS) | L(REHEARSALS), L(COUNTRY + 3) | L(RUINS) | L(REHEARSALS)},   // not counted as layers past Ingot Isle
 #undef L
     };
     int fails = 0;
@@ -485,6 +759,23 @@ int ach_selftest(void) {
             printf("achievements: events_of(0x%llx) = 0x%llx, want 0x%llx\n", (unsigned long long)T[i].mask,
                    (unsigned long long)events_of(T[i].mask), (unsigned long long)T[i].events);
         }
+    // DK Artist's time: 15 minutes, a level, then 6 more minutes in it.
+    int64_t keep_since = artist_since, keep_total = artist_total;
+    artist_since = artist_total = 0;
+    artist_note("content:/StageData/SculptureSceneStage.alsarc.zs", 1000);
+    artist_note("content:/StageData/SculptureSceneStage.alsarc.zs", 2000);   // the same stage again: still from 1000
+    int64_t a = artist_ms(1000 + 15 * 60000);
+    artist_note("content:/StageData/LakeLevelStage.alsarc.zs", 1000 + 15 * 60000);
+    int64_t b = artist_ms(1000 + 60 * 60000);
+    artist_note("content:/Layout/TitleLogo.Nin_Ounce_NVN2.blarc.zs", 1000 + 61 * 60000);   // not a stage
+    artist_note("content:/StageData/SculptureSceneStage.alsarc.zs", 1000 + 61 * 60000);
+    int64_t c = artist_ms(1000 + 67 * 60000);
+    if (a != 15 * 60000 || b != 15 * 60000 || c != 21 * 60000 || c < ARTIST_MS) {
+        fails++;
+        printf("achievements: DK Artist time %lld, %lld, %lld ms, want 15, 15 and 21 minutes\n", (long long)a,
+               (long long)b, (long long)c);
+    }
+    artist_since = keep_since, artist_total = keep_total;
     return fails;
 }
 
@@ -505,17 +796,21 @@ int probe_achievements(void) {
     }
     ach_on = 1;
     plat_xchg32(&index_state, build_index());
-    printf("probe-achievements: %zu checkpoints and fossils indexed from %zu stages; fossils per layer:", ncps,
-           sizeof STAGES / sizeof *STAGES);
+    printf("probe-achievements: %zu checkpoints, fossils, doors and gems indexed from %zu stages; %d challenge doors, "
+           "%d Quiztones, %d Smashintones, %zu terrain types; fossils per layer:", ncps, sizeof STAGES / sizeof *STAGES,
+           ruins_in, quiz_in, smash_in, nsmashed);
     for (int k = 0; k < N_FOSSIL; k++) printf(" %d", fossils_in[k]);
     printf("\n");
     for (int slot = 0; slot < 16; slot++) {
         char path[1200];
         snprintf(path, sizeof path, "%s/%d/progress.sav", new_root, slot);
-        int64_t m = progress_of(path);
+        int got[3];
+        int64_t m = progress_of(path, got);
         if (m >= 0) printf("probe-achievements: slot %d layers 0x%05llx, fossil layers complete 0x%04llx, Bananzas 0x%02llx"
-                           "%s%s%s%s\n", slot, (unsigned long long)(m & 0x1ffff),
-                           (unsigned long long)((m & FOSSIL_BITS) >> FOSSIL), (unsigned long long)(m >> STYLE & 0x1f),
+                           ", Countries 0x%x, doors %d, Quiztone gems %d, Smashintone gems %d%s%s%s%s%s%s%s\n", slot,
+                           (unsigned long long)(m & 0x1ffff), (unsigned long long)((m & FOSSIL_BITS) >> FOSSIL),
+                           (unsigned long long)(m >> STYLE & 0x1f), (unsigned)(m >> COUNTRY & 0xf), got[0], got[1],
+                           got[2], m >> TREEHOUSE & 1 ? ", treehouse gem" : "", m >> REHEARSALS & 1 ? ", every rehearsal" : "", m >> SMASH_100K & 1 ? ", 100,000 m3 of a terrain" : "",
                            m >> BOSS_POPPY & 1 ? ", Poppy Kong beaten in Radiance" : "",
                            m >> BOSS_GRUMPY & 1 ? ", Grumpy Kong beaten in Radiance" : "",
                            m >> GOLD & 1 ? ", 10,000 gold" : "", m >> L_N & 1 ? ", story finished" : "");

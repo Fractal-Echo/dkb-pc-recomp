@@ -549,13 +549,31 @@ of that layer), `finale_a` and `finale_b` when the story ends (`IsClear`), and `
 - `gold_10000`: `Money` at 10,000,000 or more. It is the gold held times 1000: the HUD shows 4688,60 for 4688600.
 - `odd_rock_friend` and `boss_void_mid`: Odd Rock's rescue is part of Ingot Isle, and Void Kong's fight is part of The
   Junction, so these come with `layer_01_dive` and `layer_08_dive`.
+- `ruins_all` and `country_nostalgia`, `country_bramble`, `country_minecart`, `country_arcade`: a GameDataList struct
+  (its name is not known; hash `0x862d7315`) holds one Bool per challenge door, keyed by the hash of the door's `Id`
+  and true once what is behind it is beaten. `ruins_all` is every `DoorChallengeCourse` that is not a stand-in
+  (`IsDummy`): 50 on 1.0.0, the 50 courses of `Glossary/ChallengeCourse`. A door's `Index` is its course's place in the
+  layer's `ChallengeCourseList` (`LevelInfo.alsarc`), which names the four 2D courses (Hilltop 3, Forest 0, Resort 0,
+  Radiance 2).
+- `gem_treehouse`, `quiz_all`, `smashintone_all`: gems, each the Bool `BananamondList.<gem Guid>.IsBroken`. The
+  treehouse gem is Nostalgia Country's hanging gem (`BananamondSubHang`, hint "Treasured Memories"); each Quiztone
+  (`Npc2VoxelQuizChan`, 7) and Smashintone (`Npc2VoxelBreakAchievement`, 14) links the gem it gives ("Quiz Master",
+  "Smashin' Stats").
+- `rehearsals_all`: every entry of `IsClearTrial` (five, one per elder; the elders' statue event reads it). No player
+  save has a rehearsal done yet, so this one is unchecked on real saves.
+- `smash_100k`: `VoxelDestruction` has a struct per terrain type (370) whose Float is the m³ of it smashed, the number
+  the Collection List's smash page shows (marks at 10,000, 50,000 and 100,000 m³). One Float at 100,000 or more. The struct's second Int is the mark reached (-1 below 10,000, then 0, 1, 2), which agrees with the Float on every save. Saves
+  reach it early: a new game has 3,003 at most, the tutorial-cave save already one type at 100,000.
+- `artist_20min`: not in the save. DK Artist is the stage `SculptureSceneStage` (the title screen's + button opens it);
+  the time from opening it to the next stage opened adds up over the session. The title screen opens no stage, so idle
+  time there after DK Artist counts too, and the time does not carry over to the next session.
 
 A slot's progress the session finds already in the save goes out as earned earlier.
 
 - `RL_ACH_TEST=1` turns on the library's Test Mode without the launcher; each event is also a line
   `achievements: <event>` in `logs/dkb.log`.
 - `DKB_ACH_NEW=<profile>/save/<user> dkb.exe --romfs <romfs> --probe-achievements` prints each slot's layers, its complete fossil
-  layers, Bananzas, Radiance bosses and gold, and the events a commit to that save would send; `DKB_ACH_OLD=<another save/user folder>` is the save it replaces.
+  layers, Bananzas, Radiance bosses, gold, Countries, doors and Quiztone, Smashintone and treehouse gems, and the events a commit to that save would send; `DKB_ACH_OLD=<another save/user folder>` is the save it replaces.
 
 ## Mods
 
