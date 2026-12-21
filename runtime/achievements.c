@@ -323,7 +323,10 @@ static uint32_t *struct_floats(uint32_t want, size_t *count) {
             if (at(&b, dv, nv, j, &el2) != 0xC1 || !get(&b, el2, "Value", &v) || !bsearch(&v, fl, k, 4, by_u32)) continue;
             if (*count == cap) {
                 uint32_t *grown = realloc(out, 4 * (cap = cap ? cap * 2 : 512));
-                if (!grown) goto done;
+                if (!grown) {
+                    free(out), out = NULL, *count = 0;
+                    goto done;
+                }
                 out = grown;
             }
             out[(*count)++] = v;
@@ -375,7 +378,7 @@ static void add_object(const Byml *b, uint32_t o, const char *name, Walk *w) {
         if (!door) return;
         int kind = K_RUIN, t = get(b, o, "Index", &v);
         for (int k = 0; k < N_COUNTRY; k++)
-            if ((t == 0xD1 || t == 0xDD) && v == COUNTRIES[k].index && !strcmp(STAGES[w->stage].stage, COUNTRIES[k].stage))
+            if ((t == 0xD1 || t == 0xD3) && v == COUNTRIES[k].index && !strcmp(STAGES[w->stage].stage, COUNTRIES[k].stage))
                 kind = COUNTRY + k;
         add_entry(w->cap, door->value, kind);
     } else if (w->stage >= 0 && (!strcmp(name, "Npc2VoxelQuizChan") || !strcmp(name, "Npc2VoxelBreakAchievement"))) {
@@ -448,6 +451,7 @@ static int build_index(void) {
         free(flags), free(fossils), free(doors);
         return -1;
     }
+    int missing = 0;
     for (int s = 0; s <= (int)(sizeof STAGES / sizeof *STAGES); s++) {
         char path[128];
         int last = s == (int)(sizeof STAGES / sizeof *STAGES);   // Nostalgia Country's course, after the layers
@@ -455,7 +459,10 @@ static int build_index(void) {
         else snprintf(path, sizeof path, "StageData/%sLevelStage.alsarc.zs", STAGES[s].stage);
         size_t raw;
         uint8_t *b = load_stage(path, &raw);
-        if (!b) continue;
+        if (!b) {   // the "every X" targets would shrink to what loaded: leave those locked
+            missing = 1;
+            continue;
+        }
         Walk w = {&cap, last ? -1 : s, doors, ndoors};
         walk_stage(b, raw, &w);
         if (last) {
@@ -503,6 +510,7 @@ static int build_index(void) {
         else if (k < L_N) ncheck++;
     }
     ncps = kept;
+    if (missing) ruins_in = quiz_in = smash_in = 0;
     rt_log("achievements: %zu of the %zu checkpoints and %zu of the %zu fossils GameDataList declares found in the "
            "layers' stages; %d challenge doors, %d Quiztones, %d Smashintones, %zu terrain types", ncheck, nflags, nfound,
            nfossils, ruins_in, quiz_in, smash_in, nsmashed);
@@ -651,19 +659,21 @@ static int64_t artist_since, artist_total;   // ms of plat_now_ms; since is 0 ou
 static void artist_note(const char *path, int64_t now) {
     if (!path || !strstr(path, "StageData/") || !strstr(path, ".alsarc")) return;
     int in = strstr(path, "/SculptureSceneStage.") != NULL;
-    int64_t since = __atomic_load_n(&artist_since, __ATOMIC_ACQUIRE);
-    if (since && !in) {
-        __atomic_fetch_add(&artist_total, now - since, __ATOMIC_SEQ_CST);
-        __atomic_store_n(&artist_since, 0, __ATOMIC_RELEASE);
-    } else if (!since && in) {
-        __atomic_store_n(&artist_since, now ? now : 1, __ATOMIC_RELEASE);
+    // Any thread opens files. Leaving takes since with one exchange, so two openers cannot both add the stint, and
+    // clears it before adding, so artist_ms reading in between undercounts for a frame instead of counting it twice.
+    if (in) {
+        int64_t zero = 0;
+        __atomic_compare_exchange_n(&artist_since, &zero, now ? now : 1, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+    } else {
+        int64_t since = __atomic_exchange_n(&artist_since, 0, __ATOMIC_SEQ_CST);
+        if (since) __atomic_fetch_add(&artist_total, now - since, __ATOMIC_SEQ_CST);
     }
 }
 
 // The time in DK Artist so far, at now.
 static int64_t artist_ms(int64_t now) {
-    int64_t since = __atomic_load_n(&artist_since, __ATOMIC_ACQUIRE);
-    return __atomic_load_n(&artist_total, __ATOMIC_ACQUIRE) + (since ? now - since : 0);
+    int64_t since = __atomic_load_n(&artist_since, __ATOMIC_SEQ_CST);
+    return __atomic_load_n(&artist_total, __ATOMIC_SEQ_CST) + (since ? now - since : 0);
 }
 
 // Every file open (input.c input_file_opened, the game's file-open thread).
