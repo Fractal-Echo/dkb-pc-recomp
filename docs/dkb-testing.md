@@ -549,13 +549,23 @@ of that layer), `finale_a` and `finale_b` when the story ends (`IsClear`), and `
 - `gold_10000`: `Money` at 10,000,000 or more. It is the gold held times 1000: the HUD shows 4688,60 for 4688600.
 - `odd_rock_friend` and `boss_void_mid`: Odd Rock's rescue is part of Ingot Isle, and Void Kong's fight is part of The
   Junction, so these come with `layer_01_dive` and `layer_08_dive`.
+- `ruins_all` and `country_nostalgia`, `country_bramble`, `country_minecart`, `country_arcade`: a GameDataList struct
+  (its name is not known; hash `0x862d7315`) holds one Bool per challenge door, keyed by the hash of the door's `Id`
+  and true once what is behind it is beaten. `ruins_all` is every `DoorChallengeCourse` that is not a stand-in
+  (`IsDummy`): 50 on 1.0.0, the 50 courses of `Glossary/ChallengeCourse`. A door's `Index` is its course's place in the
+  layer's `ChallengeCourseList` (`LevelInfo.alsarc`), which names the four 2D courses (Hilltop 3, Forest 0, Resort 0,
+  Radiance 2).
+- `gem_treehouse`, `quiz_all`, `smashintone_all`: gems, each the Bool `BananamondList.<gem Guid>.IsBroken`. The
+  treehouse gem is Nostalgia Country's hanging gem (`BananamondSubHang`, hint "Treasured Memories"); each Quiztone
+  (`Npc2VoxelQuizChan`, 7) and Smashintone (`Npc2VoxelBreakAchievement`, 14) links the gem it gives ("Quiz Master",
+  "Smashin' Stats").
 
 A slot's progress the session finds already in the save goes out as earned earlier.
 
 - `RL_ACH_TEST=1` turns on the library's Test Mode without the launcher; each event is also a line
   `achievements: <event>` in `logs/dkb.log`.
 - `DKB_ACH_NEW=<profile>/save/<user> dkb.exe --romfs <romfs> --probe-achievements` prints each slot's layers, its complete fossil
-  layers, Bananzas, Radiance bosses and gold, and the events a commit to that save would send; `DKB_ACH_OLD=<another save/user folder>` is the save it replaces.
+  layers, Bananzas, Radiance bosses, gold, Countries, doors and Quiztone, Smashintone and treehouse gems, and the events a commit to that save would send; `DKB_ACH_OLD=<another save/user folder>` is the save it replaces.
 
 ## Mods
 
