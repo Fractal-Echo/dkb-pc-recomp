@@ -35,7 +35,7 @@
 #include "third_party/renhdrum/renhdrum_recomp_bridge.h"
 #endif
 
-enum { STICK_MAX = 32767, STICK_DIR = 16384, TRIGGER_ON = 16384, RESCAN_MS = 1000 };
+enum { STICK_MAX = 32767, STICK_DIR = 16384, RESCAN_MS = 1000 };
 
 static PlatMutex lock = PLAT_MUTEX_INIT;
 static int state;                    // 0 not started, 1 running, -1 disabled or SDL failed
@@ -486,6 +486,19 @@ static float stick_dead_get(void) {
     double v = cfg_double("DKB_STICK_DEADZONE");
     stick_dead = (float)(v < 0 ? 0 : v > 50 ? 50 : v) / 100.f;
     return stick_dead;
+}
+
+static int trigger_on = -1;                // DKB_TRIGGER_THRESHOLD as a raw SDL trigger axis value; live (cfg_version)
+static unsigned trigger_on_seen;
+
+// Axis value above which ZL/ZR count as the Switch's digital buttons.
+static int trigger_on_get(void) {
+    unsigned ver = cfg_version();
+    if (trigger_on >= 0 && ver == trigger_on_seen) return trigger_on;
+    trigger_on_seen = ver;
+    double v = cfg_double("DKB_TRIGGER_THRESHOLD");
+    trigger_on = (int)((v < 5 ? 5 : v > 95 ? 95 : v) / 100.0 * STICK_MAX);
+    return trigger_on;
 }
 
 // One gamepad stick through the dead zone; SDL's Y grows downwards, the Switch's upwards.
@@ -1056,8 +1069,8 @@ static int pad_physical(uint8_t pd[PAD_COUNT]) {
         return 0;
     }
     for (int p = PAD_SOUTH; p < PAD_ZL; p++) pd[p] = SDL_GetGamepadButton(pad, pad_sdl[p]);
-    pd[PAD_ZL] = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > TRIGGER_ON;
-    pd[PAD_ZR] = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > TRIGGER_ON;
+    pd[PAD_ZL] = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > trigger_on_get();
+    pd[PAD_ZR] = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > trigger_on_get();
     for (int p = PAD_ZR + 1; p < PAD_COUNT; p++) pd[p] = SDL_GetGamepadButton(pad, pad_sdl[p]);   // false without paddles
     // The guide button counts as held too: the press that opened the Xbox Game Bar must not open the menu on return.
     int held = pad_any_held(pd) || SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_GUIDE);
@@ -1359,8 +1372,8 @@ int input_poll2(uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *rx, int32_
             on = 1;
             uint8_t pd[PAD_COUNT] = {0};
             for (int p = PAD_SOUTH; p < PAD_ZL; p++) pd[p] = SDL_GetGamepadButton(pad2, pad_sdl[p]);
-            pd[PAD_ZL] = SDL_GetGamepadAxis(pad2, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > TRIGGER_ON;
-            pd[PAD_ZR] = SDL_GetGamepadAxis(pad2, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > TRIGGER_ON;
+            pd[PAD_ZL] = SDL_GetGamepadAxis(pad2, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > trigger_on_get();
+            pd[PAD_ZR] = SDL_GetGamepadAxis(pad2, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > trigger_on_get();
             for (int p = PAD_ZR + 1; p < PAD_COUNT; p++) pd[p] = SDL_GetGamepadButton(pad2, pad_sdl[p]);
             if (!input_background_gate(&pad2_bg_latch, pad_in_background(), pad_any_held(pd))) {
                 b = input_map_pad_buttons(pd, input_pad_layout_pick(cfg_value("DKB_PAD_LAYOUT"), pad2_east_a));

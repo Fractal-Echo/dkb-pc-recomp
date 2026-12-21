@@ -1166,8 +1166,6 @@ static void diag_init(void) {
     }
 }
 
-int kern_core_diag_on(void) { return g_diag > 0; }
-
 // A tracked host call or SVC returned to depth 0 with a preempt request pending (host.h); on the thread itself.
 void kern_host_left(void *thread) {
     RtThread *t = thread;
@@ -2785,7 +2783,9 @@ int kern_svc(Cpu *c, uint32_t imm) {
         if (type != 0) {
             int32_t nv = val + 1;
             if (type == 2) {
-                if (cnt <= 0) nv = nw > 0 ? val - 1 : val + 1;
+                // Waking every waiter takes 2 off the value, as Horizon 7.0.0 and later do (Atmosphere, mesosphere
+                // KAddressArbiter::SignalAndModifyByWaitingCountIfEqual; yuzu and Ryujinx agree). 1 was the older rule.
+                if (cnt <= 0) nv = nw > 0 ? val - 2 : val + 1;
                 else nv = nw == 0 ? val + 1 : nw <= cnt ? val - 1 : val;
             }
             uint32_t e = (uint32_t)val;

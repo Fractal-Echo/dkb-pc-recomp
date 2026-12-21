@@ -2,7 +2,7 @@
 //
 //   dkb.exe [--exefs DIR] [--romfs DIR] [--profile DIR] <mode>
 //     --selftest        layout, dispatch table and host-function registry; needs no game files
-//     --probe-loader    load and relocate the modules, check them against the measured 1.2.1 values
+//     --probe-loader    load and relocate the modules, check them against the measured values (TotK; Bananza has none)
 //     --probe-kernel, --probe-ipc, --probe-ipc-lifetime, --probe-services, --probe-fs    host probes
 //     --probe-dpi       the process DPI awareness (per-monitor v2) and the primary monitor's size; no game files
 //     --probe-commit-later   memory.c's background commits of staged pools against a heap shrink (Windows, about
@@ -11,6 +11,7 @@
 //     --probe-nvn, --probe-nvn-tex, --probe-window, --probe-shader, --probe-vkmem, --probe-vkexec    graphics probes
 //     --probe-astc      the compute ASTC decoder against astc_decode_ldr; needs no game files
 //     --probe-movie     host VP9 movie::Decoder on one RomFS movie; skips without game data
+//     --probe-achievements   the achievement events between the save trees DKB_ACH_OLD and DKB_ACH_NEW; needs the RomFS
 //     --probe-splash    the start-up screen drawn in a set of states and window sizes into PNGs (DKB_SPLASH_SHOTS
 //                       names the folder, splash-probe by default); needs a Vulkan device, no game files
 //     --probe-aoc       mount the add-on content next to the exe and read it back; DKB_AOC_SOURCE=<romfs folder> also
@@ -362,6 +363,12 @@ static void crash_handler(const PlatCrash *x) {
     Cpu *c = kern_cpu();
     if (c) rt_guest_dump(c);
     else rt_logf("  not on a guest thread\n");
+    // Launchers may show only the end of the log, after the register dump and the frame chain.
+    rt_logf("Crash summary: %s %s (%s), %s (%#x) at %s+%#llx",
+            rt_game_version ? "TotK" : "Bananza", rt_game_display, rt_port_version,
+            x->what, x->code, x->module ? x->module : "dkb", (unsigned long long)x->offset);
+    if (f) rt_logf(", %s", ldr_describe(f, d, sizeof d));
+    rt_log_raw("\n", 1);
     fflush(stderr);
     // The dump comes last: it suspends the other threads and can hang on a lock one of them holds, and by now the
     // report is in the log. It holds game-derived memory (thread stacks): the line says so, since players copy this
@@ -649,6 +656,7 @@ static int selftest(void) {
     check_memory();
     CHECK(!vk_backend_selftest(), "the replay write-back deduplication");
     CHECK(!splash_selftest(), "the start-up screen's estimate, texts and test sequence");
+    CHECK(!ach_selftest(), "the achievement events of the layer progress");
 
     float used, total, proc;
     plat_mem_info(&used, &total, &proc);
@@ -662,7 +670,7 @@ static int usage(const char *argv0) {
     fprintf(stderr, "usage: %s [--exefs DIR] [--romfs DIR] [--profile DIR] [--set KEY=VALUE ...] [--version] [--help] [--selftest | --probe-loader | "
                     "--probe-cfg | --probe-dpi | --probe-commit-later (Windows) | --probe-kernel | --probe-ipc | --probe-ipc-lifetime | --probe-services | --probe-fs | --probe-gfx-abi | "
                     "--probe-nvn | --probe-nvn-tex | --probe-window | --probe-shader | --probe-shader-geometry | --probe-vkmem | "
-                    "--probe-vkexec | --probe-vkgeometry | --probe-vkgeometry-passthrough | --probe-vkgeometry-passthrough-ordering | --probe-vkclear | --probe-vkcopy-astc | --probe-vkpool | --probe-vkreset | --probe-astc | --probe-movie | --probe-splash | --probe-aoc | --prepare-shaders | --translate-shaders | --warm-shaders | --warm-shaders-if-needed | --boot |--seconds S [--shot PNG]]\n", argv0);
+                    "--probe-vkexec | --probe-vkgeometry | --probe-vkgeometry-passthrough | --probe-vkgeometry-passthrough-ordering | --probe-vkclear | --probe-vkcopy-astc | --probe-vkpool | --probe-vkreset | --probe-astc | --probe-movie | --probe-achievements | --probe-splash | --probe-aoc | --prepare-shaders | --translate-shaders | --warm-shaders | --warm-shaders-if-needed | --boot |--seconds S [--shot PNG]]\n", argv0);
     return 2;
 }
 
@@ -816,6 +824,7 @@ int main(int argc, char **argv) {
             if (why) rt_log("console: left as is: %s", why);   // tells #364-style reports which case they hit
         }
         cfg.boot = cfg.seconds > 0;   // --seconds starts the game like --boot, with its checkpoints
+        ach_init();
         rt_boot();
         return 0;
     }
@@ -851,6 +860,7 @@ int main(int argc, char **argv) {
     if (!strcmp(mode, "--probe-astc")) return probe_astc();
     if (!strcmp(mode, "--probe-vkdevice")) return probe_vkdevice();
     if (!strcmp(mode, "--probe-movie")) return probe_movie();
+    if (!strcmp(mode, "--probe-achievements")) return probe_achievements();
     if (!strcmp(mode, "--probe-splash")) return probe_splash();
     if (!strcmp(mode, "--probe-aoc")) return probe_aoc();
     if (!strcmp(mode, "--prepare-shaders")) return gfx_shader_tool(GFX_TOOL_PREPARE_SHADERS);

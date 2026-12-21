@@ -254,6 +254,12 @@ class PsPromptsTest(unittest.TestCase):
         # the last line of a name counts, names ignore case
         self.assertEqual(T.bind_hash(ini + 'bind_ZR = key:g\n'), T.bind_hash('bind_A=pad:south, key:e\nbind_zr=key:g'))
 
+    def test_empty_binding_does_not_replace_an_earlier_value(self):
+        ini = 'bind_A = key:space, pad:default\nbind_a = \n'
+        self.assertEqual(T.binding_labels(ini)['A'], 'SP')
+        self.assertEqual(T.bind_hash(ini), T.bind_hash('bind_A = key:space, pad:default'))
+        self.assertEqual(T.binding_labels('bind_A = \n')['A'], 'E')
+
     def test_keyboard_labels_never_overlap(self):   # cut-outs are clockwise and share no area, or the plate would refill
         for ch in T.GLYPH_ROWS:
             lit = sum(r.count('#') for r in T.GLYPH_ROWS[ch])

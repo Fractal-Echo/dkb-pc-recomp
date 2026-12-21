@@ -935,6 +935,12 @@ static void rows_render_options(const MenuTarget &target) {
         opt_toggle("DKB_SHADOW_HIGH", UI_MENU_SHADOW_HIGH, UI_MENU_SHADOW_HIGH_DESC);   // patch set shadowhi, at the next start
         opt_toggle("DKB_SHADOW_FAR", UI_MENU_SHADOW_FAR, UI_MENU_SHADOW_FAR_DESC);      // patch set shadowfar, at the next start
         opt_toggle("DKB_HUD_MINIMAL", UI_MENU_HUD_MINIMAL, UI_MENU_HUD_MINIMAL_DESC);   // patch set hudmin, at the next start
+        static const UiTextId hud[] = {UI_MENU_HUD_SHOWN, UI_MENU_HUD_DYNAMIC, UI_MENU_HUD_HIDDEN};
+        if (rt_patch_set("hudpanes") >= 0) {   // generated code older than the patch set has no pane callback
+            opt_choice("DKB_HUD_COUNTERS", UI_MENU_HUD_COUNTERS, hud, 3, UI_MENU_HUD_COUNTERS_DESC);      // dkb_hud.c, live
+            opt_choice("DKB_HUD_OBJECTIVE", UI_MENU_HUD_OBJECTIVE, hud, 3, UI_MENU_HUD_OBJECTIVE_DESC);   // dkb_hud.c, live
+            opt_choice("DKB_HUD_HEARTS", UI_MENU_HUD_HEARTS, hud, 3, UI_MENU_HUD_HEARTS_DESC);            // dkb_hud.c, live
+        }
     }
     // CRT filter and CRT lines after SMAA, the order of the present chain (vk_crt.c); the game's own HDR picture
     // bypasses them (SDR shaders), which the note says
@@ -1287,6 +1293,7 @@ static void rows_controller(void) {
         opt_choice("DKB_PAD_LIBUSB", UI_MENU_PAD_LIBUSB, names, 3, UI_MENU_PAD_LIBUSB_DESC);
     }
     opt_slider("DKB_STICK_DEADZONE", UI_MENU_STICK_DEADZONE, 0, 50, UI_MENU_STICK_DEADZONE_DESC, 1, "%.0f %%");
+    opt_slider("DKB_TRIGGER_THRESHOLD", UI_MENU_TRIGGER_THRESHOLD, 5, 95, UI_MENU_TRIGGER_THRESHOLD_DESC, 1, "%.0f %%");
     opt_toggle("DKB_PAD_SHORTCUTS", UI_MENU_PAD_SHORTCUTS, UI_MENU_PAD_SHORTCUTS_DESC);
     opt_toggle("DKB_PAD_FULLSCREEN_HOLD", UI_MENU_PAD_FULLSCREEN_HOLD, UI_MENU_PAD_FULLSCREEN_HOLD_DESC);
     opt_toggle("DKB_PAD_BACKGROUND", UI_MENU_PAD_BACKGROUND, UI_MENU_PAD_BACKGROUND_DESC);
@@ -1321,8 +1328,8 @@ static void tab_menu(float scale) {
     opt_begin("##menu", scale);
     static const UiTextId langs[] = {UI_MENU_MENU_LANG_AUTO, UI_MENU_LANGNAME_EN, UI_MENU_LANGNAME_RU,
                                      UI_MENU_LANGNAME_ZH_HANS,
-                                     UI_MENU_LANGNAME_PT_BR};
-    opt_choice("DKB_MENU_LANG", UI_MENU_MENU_LANG, langs, 5, UI_MENU_MENU_LANG_DESC);
+                                     UI_MENU_LANGNAME_PT_BR, UI_MENU_LANGNAME_IT};
+    opt_choice("DKB_MENU_LANG", UI_MENU_MENU_LANG, langs, 6, UI_MENU_MENU_LANG_DESC);
     static const UiTextId themes[] = {UI_MENU_THEME_DK, UI_MENU_THEME_CLASSIC};
     opt_choice("DKB_MENU_THEME", UI_MENU_THEME, themes, 2, UI_MENU_THEME_DESC);
     opt_toggle("DKB_MENU_HINT", UI_MENU_HINT, UI_MENU_HINT_DESC);
@@ -1440,7 +1447,8 @@ static void tab_advanced(float scale) {
     opt_toggle("DKB_ASTC_BC", UI_MENU_ASTC_BC, UI_MENU_ASTC_BC_DESC);
 
     opt_group(UI_MENU_GROUP_FIXES);
-    opt_toggle("DKB_LOD_GUARD", UI_MENU_LOD_GUARD, UI_MENU_LOD_GUARD_DESC);
+    // The LOD guard waits for one TotK 1.2.1 function (nvn_api_core.c obs_release_read) and does nothing elsewhere.
+    if (rt_game_version == 121) opt_toggle("DKB_LOD_GUARD", UI_MENU_LOD_GUARD, UI_MENU_LOD_GUARD_DESC);
     opt_toggle("DKB_FIX_C0", UI_MENU_FIX_C0, UI_MENU_FIX_C0_DESC);
     opt_toggle("DKB_FIX_ZERO", UI_MENU_FIX_ZERO, UI_MENU_FIX_ZERO_DESC);
     opt_toggle("DKB_LIST_RESTART", UI_MENU_LIST_RESTART, UI_MENU_LIST_RESTART_DESC);

@@ -21,8 +21,9 @@ The package carries `recomplauncher.json` (source: `tools/release/recomplauncher
    update and DLC file in **Add-ons**. Leave a slot empty when that content is already in your archive. For an
    extracted folder, leave both slots empty. Choose the update before the first build if you want 3.2.0.
    Switching an existing 1.0.0 install to 3.2.0 requires a fresh game folder.
-2. Runs `--prepare --source <copy> --dest <package folder>/game`, adding `--update=<file>` and `--dlc=<file>` for the
-   selected add-ons. It uses `DKB-Setup.exe` on Windows, `setup.sh` on Linux or `setup.command` on macOS.
+2. Runs `--prepare --source <copy> --dest <package folder>/game`, adding `--update=<file>` and `--dlc=<file or folder>` for the
+   selected add-ons. It uses `DKB-Recomp.exe` on Windows (a copy of `DKB-Setup.exe`: RecompLauncher never takes a
+   program named like a setup for the game, #756), `setup.sh` on Linux or `setup.command` on macOS.
 3. Starts the installed game. The Windows and bundled Linux installers take `--play <package folder>/game`.
    The Linux and macOS source packages start `play.sh`.
 4. Backs up `game/profile` (the saves).
@@ -42,7 +43,10 @@ Python, its cache and the dotnet and NuGet folders under `build/` in the package
 [installer.md](installer.md), "Bananza Linux and macOS packages".
 
 If a system package is missing, the step stops with exit code 1 before Python starts. Run `./setup.sh --check` in a
-terminal inside the package folder: it names what is missing and the command that installs it.
+terminal inside the package folder: it names what is missing and the command that installs it. On Linux x86-64, when
+only uv and/or the .NET 10 SDK are missing (a Steam Deck with SteamOS's read-only system, for one), the step downloads
+pinned, checksum-verified copies into `build/tools` in the package folder and carries on; `./setup.sh --fetch-tools`
+does just that.
 
 ## Where the output and logs are
 
@@ -60,11 +64,11 @@ What another frontend can rely on, on every platform (#402):
 
 - **Setup.** `python -m installer` (`setup.sh` on Linux, `setup.command` on macOS, `DKB-Setup.exe` on Windows and the
   AppImage on Linux, which open the setup window but hand the command line to the setup when it holds `--dest`,
-  `--source`, `--prepare` or another setup-only option) takes `--source PATH` or `--nup`/`--exefs`/`--romfs`, `--update FILE` and `--dlc FILE` for a `.nup`'s separate update and DLC, and `--dest DIR`. With `--prepare` it
+  `--source`, `--prepare` or another setup-only option) takes `--source PATH` or `--nup`/`--exefs`/`--romfs`, `--update FILE` and `--dlc FILE|FOLDER` for a `.nup`'s separate update and DLC (a DLC folder, the extracted RomFS or a folder holding `romfs/`, also goes beside game folders), and `--dest DIR`. With `--prepare` it
   prints `progress <0..1> <text>` lines; without, JSON events. Exit codes: 0 done, 1 failed, 2 bad command line,
   3 cancelled. Running it again on the same `--dest` resumes or updates the install. `--dest DIR --clean` deletes the
   kept build files (generated C, objects, logs) of that install and prints the freed size. `--dest DIR --uninstall` removes the install and its build files but keeps `profile/`, `dkb.ini` and `mods/` (`--delete-saves` removes those too). `--help` lists every option.
-- **Play.** `DKB-Setup.exe --play [DIR]` (or the AppImage) starts the finished game in `DIR`, by default the install
+- **Play.** `DKB-Setup.exe --play [DIR]` (or `DKB-Recomp.exe`, the same file, or the AppImage) starts the finished game in `DIR`, by default the install
   folder the launcher remembers, with no window, waits for it and returns its exit code; 1 when there is no finished
   install there.
 - **Game.** Start `dkb` (`dkb.exe` on Windows) from its own folder. `--set KEY=VALUE`, repeatable, gives a `dkb.ini`

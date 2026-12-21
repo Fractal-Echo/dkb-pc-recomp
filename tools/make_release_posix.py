@@ -18,6 +18,7 @@ import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import build_game  # noqa: E402
 import make_release as mr  # noqa: E402
 
 ROOT = mr.ROOT
@@ -100,6 +101,13 @@ def main():
                             setup='./' + SETUP[plat]), encoding='utf-8', newline='\n')
     for script in (SETUP[plat], 'play.sh'):   # the archives carry their own bits; this is for a folder used directly
         (out / script).chmod(0o755)
+    if plat == 'macos':
+        # Homebrew ships no vk_mem_alloc.h, so build_game.vma_include would fetch it into toolchain/vma on the player's
+        # machine, and a Python without CA certificates (uv's, python.org's before Install Certificates) fails that
+        # fetch (#708). The package carries the pinned header there instead, as the Linux one carries it in its deps.
+        mr.PINS['vma-header'] = build_game.VMA_FETCH
+        (out / 'toolchain' / 'vma').mkdir(parents=True)
+        shutil.copy2(mr.fetch('vma-header'), out / 'toolchain' / 'vma' / 'vk_mem_alloc.h')
     mr.check_folder(out)
     if args.pack:
         if plat == 'linux':

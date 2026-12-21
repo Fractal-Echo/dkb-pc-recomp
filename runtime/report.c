@@ -128,12 +128,12 @@ int report_zip(const char *zip_path, const char *home, const ReportItem *items, 
 
 typedef struct { char name[MAX_ITEMS][64]; int n; } Names;
 
-// dkb.log, dkb.1.log, ...: the current log and the rotated ones.
+// dkb.log, dkb.1.log, ...: the current log (seven characters, the shortest name) and the rotated ones.
 static int log_name(const char *name, int kind, uint64_t size, void *ctx) {
     Names *l = ctx;
     size_t k = strlen(name);
     (void)size;
-    if (kind == PLAT_FS_FILE && !strncmp(name, "dkb", 3) && k > 7 && k < 64 && !strcmp(name + k - 4, ".log") && l->n < MAX_ITEMS - 4)
+    if (kind == PLAT_FS_FILE && !strncmp(name, "dkb", 3) && k >= 7 && k < 64 && !strcmp(name + k - 4, ".log") && l->n < MAX_ITEMS - 4)
         strcpy(l->name[l->n++], name);
     return 1;
 }

@@ -626,10 +626,11 @@ NVN_API(nvnQueueSubmitCommands) {
 
 // The producer (1.2.1 main f_70008c6460) releases the read lock on obj+0x538 at lr 0x70008c70c8; when
 // [obj+0x529] == [obj+0x528] (x19 = obj) it goes on to rewrite the back half. Waits off the core, at most ~400 ms.
+// The address is 1.2.1's alone: in another build it can be any other call of the lock, whose x19 is no such object.
 static void obs_release_read(Cpu *c) {
     uint64_t lr = c->x[30], obj = c->x[19];
     rt_original(c);
-    if (lr != 0x70008c70c8ull) return;
+    if (lr != 0x70008c70c8ull || rt_game_version != 121) return;
     static int on = -1;
     if (on < 0) {
         on = cfg_bool("DKB_LOD_GUARD");

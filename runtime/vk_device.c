@@ -931,14 +931,17 @@ static const char *fault_address_type(VkDeviceFaultAddressTypeEXT t) {
 }
 
 // The query runs once per process. Threads that hit the loss at the same time wait on the lock until it is logged, so
-// none of them reaches its rt_fatal and ends the process before the report is written.
+// none of them reaches its rt_fatal and ends the process before the report is written. VK_ERROR_UNKNOWN is reported
+// the same way: AMD's Windows driver returns it from vkQueueSubmit2 once it has reset a hung GPU (#776, an RX 580 on
+// 26.12.1), so without it the breadcrumbs that name the hung submission were never logged.
 void vk_device_fault_report(VkResult r) {
     static PlatMutex lock = PLAT_MUTEX_INIT;
     static int done;
-    if (r != VK_ERROR_DEVICE_LOST) return;
+    if (r != VK_ERROR_DEVICE_LOST && r != VK_ERROR_UNKNOWN) return;
     plat_mutex_lock(&lock);
     if (done) { plat_mutex_unlock(&lock); return; }
     done = 1;
+    if (r == VK_ERROR_UNKNOWN) rt_log("vk: the driver returned VK_ERROR_UNKNOWN; reported as a lost device");
     vk_crumbs_report();
     VkCtx *c = vk_ctx();
     if (c && c->vma) {   // how full each heap was: a fault under memory pressure reads differently

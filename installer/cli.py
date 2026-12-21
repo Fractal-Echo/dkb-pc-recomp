@@ -11,6 +11,8 @@ lines RecompLauncher reads. Exit code: 0 done, 1 failed, 2 bad command line, 3 c
 """
 import argparse
 import hashlib
+import os
+import re
 import signal
 import sys
 import time
@@ -66,6 +68,30 @@ def child_dir(folder, name):
     return None
 
 
+AOC_MAX = 32   # runtime/aoc_romfs.c looks at aoc-0 .. aoc-31 (tools/extract_nup.py)
+
+
+def dlc_folder(path):
+    """--dlc folder as (RomFS root, aoc index, why): the root is its romfs/ folder if it has one, else the folder; the
+    index is the number runtime/aoc_romfs.c looks for as aoc-<index>. An add-on's title id is the application id plus
+    0x1000 plus the index, and the application id's low 12 bits are clear, so the index is the low 12 bits of a
+    16-digit title id in the folder's path. An id whose low 12 bits are 0 (the base game's, or an index 0 nobody can
+    tell from it) is passed over; with none, the index is 1, the first add-on. ValueError names what is wrong."""
+    root = child_dir(path, 'romfs') or path
+    if not any(not n.startswith('.') for _, _, names in os.walk(root) for n in names):
+        raise ValueError(f'--dlc {path}: no files in it')
+    for part in reversed(path.resolve().parts):
+        for found in re.finditer(r'(?<![0-9A-Fa-f])[0-9A-Fa-f]{16}(?![0-9A-Fa-f])', part):
+            index = int(found.group(), 16) & 0xFFF
+            if not index:
+                continue
+            if index >= AOC_MAX:
+                raise ValueError(f'--dlc {path}: the title id {found.group()} gives add-on index {index}, outside '
+                                 f'0..{AOC_MAX - 1}')
+            return root, index, f'title id {found.group()} in the folder name'
+    return root, 1, 'no title id in the folder name, so the first add-on'
+
+
 def source_inputs(source):
     """--source as (nup, exefs, romfs): a file is a .nup, a folder holds exefs/ and romfs/. RecompLauncher hands over
     the player's copy as one path of either kind. None when it is neither."""
@@ -113,13 +139,16 @@ def main(argv=None):
                          '--source the one already built in --dest. TotK (with --base or --keys): the update NSP, '
                          '1.1.1, 1.2.1 or 1.4.3')
     ap.add_argument('--dlc', type=Path,
-                    help='Bananza: a separately dumped add-on content .nup, like --update')
+                    help='Bananza: a separately dumped add-on content .nup, like --update, or the add-on content extracted '
+                         'to a folder (its romfs/ folder, or the files themselves); it works beside a game .nup and '
+                         'beside exefs/ and romfs/ folders')
     ap.add_argument('--keys', type=Path, help='prod.keys')
     ap.add_argument('--lang', help='game language, a Switch language code (en-US, en-GB, ja, de, ru, ...)')
     ap.add_argument('--dest', type=Path, required=True, help='install folder')
     ap.add_argument('--root', type=Path, help='release folder or repository (default: the folder above installer/)')
-    ap.add_argument('--temp', type=Path, help='temp folder (default: temp/ of the release on Windows, .setup-temp in '
-                                              'the install folder on Linux, build/install-temp in a repository)')
+    ap.add_argument('--temp', type=Path, help='temp folder (default for Bananza: .dkb-setup beside the install folder, '
+                                              'or inside it for the AppImage; for TotK .setup-temp in the install '
+                                              'folder; build/install-temp in a Windows checkout)')
     ap.add_argument('--verify', action='store_true', help='hash every kept file, also those this release made')
     ap.add_argument('--clean', action='store_true',
                     help='Bananza: delete the kept build files (generated C, objects, logs) of the install in --dest')
@@ -184,14 +213,20 @@ def main(argv=None):
     # player picked (recomplauncher.json passes --update={input:update} and --dlc={input:dlc}). --update with --base or
     # --keys, for TotK or on a TotK install folder stays TotK's update NSP.
     totk = args.game == 'totk' or args.base or args.keys or (args.dest / statefile.NAME).is_file()
-    args.addons = []
+    args.addons, args.dlc_dirs = [], []
     if args.update and not totk:
         args.addons.append(('update', args.update))
         args.update = None
     if args.dlc:
         if totk:
             ap.error('--dlc is for Bananza')
-        args.addons.append(('dlc', args.dlc))
+        if args.dlc.is_dir():   # a folder is packed by its own step; a .nup goes with the game's
+            try:
+                args.dlc_dirs.append(dlc_folder(args.dlc))
+            except ValueError as error:
+                ap.error(str(error), wrong_input='dlc')
+        else:
+            args.addons.append(('dlc', args.dlc))
     # Checked here only beside the copy. Without --source the launcher builds again from what the install kept
     # (prepare.keeps_copy) and still passes the files the player picked once, which may be deleted along with the
     # copy: bananza.py preflight drops those the kept build already holds and refuses the others.
@@ -240,7 +275,7 @@ def main(argv=None):
 
     # --prepare is RecompLauncher's step, which only Bananza's recomplauncher.json declares: a run without the copy
     # (prepare.keeps_copy) on a folder that has no finished state yet is the Bananza setup asking for the copy too
-    if (args.game == 'bananza' or args.nup or args.addons or args.nup_package or args.exefs or args.romfs or
+    if (args.game == 'bananza' or args.nup or args.addons or args.dlc_dirs or args.nup_package or args.exefs or args.romfs or
             (args.game is None and (args.dest / 'dkb-install.json').is_file()) or (args.prepare and not totk)):
         if args.game == 'totk':
             ap.error('--nup/--exefs/--romfs require --game bananza')

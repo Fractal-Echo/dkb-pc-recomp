@@ -78,7 +78,7 @@ bad:
     return -1;
 }
 
-int dd_build(const void *in, size_t n, int percent, int system, void **out, size_t *out_n) {
+int dd_build(const void *in, size_t n, int percent, int system, int margin, void **out, size_t *out_n) {
     *out = NULL;
     unsigned long long raw = ZSTD_getFrameContentSize(in, n);
     if (ZSTD_getDictID_fromFrame(in, n) || raw == ZSTD_CONTENTSIZE_UNKNOWN || raw == ZSTD_CONTENTSIZE_ERROR ||
@@ -96,7 +96,7 @@ int dd_build(const void *in, size_t n, int percent, int system, void **out, size
     uint32_t count = b[hdr + 6] | b[hdr + 7] << 8;
     if (hdr + 12 + (uint64_t)count * 16 > raw) goto done;
     const char *const far[2] = {"FarClipDistance", NULL};
-    const char *const margin[2] = {"HorizontalFrustumExpansionPctg", "VerticalFrustumExpansionPctg"};
+    const char *const margins[2] = {"HorizontalFrustumExpansionPctg", "VerticalFrustumExpansionPctg"};
     for (uint32_t k = 0; k < count; k++) {
         const uint8_t *e = b + hdr + 12 + k * 16;
         uint32_t lo = rd32(e + 8), hi = rd32(e + 12);
@@ -104,8 +104,10 @@ int dd_build(const void *in, size_t n, int percent, int system, void **out, size
             total = 0;
             goto done;
         }
-        // below 100 % the margin goes with it, as nxnative's: 75 % -> 30, 50 % -> 15 (the game's 50 at 100 %)
-        int got = system ? byml_floats(b + data + lo, hi - lo, margin, 1, 15 + (percent - 50) * 0.6f)
+        // below 100 % the margin goes with it, as nxnative's: 75 % -> 30, 50 % -> 15 (the game's 50 at 100 %);
+        // decoration_margin sets it outright (#751: a wider one may fill the view's edges before a fast turn shows them)
+        int got = system ? byml_floats(b + data + lo, hi - lo, margins, 1,
+                                       margin > 0 ? (float)margin : 15 + (percent - 50) * 0.6f)
                          : byml_floats(b + data + lo, hi - lo, far, percent / 100.0f, -1);
         if (got < 0) {
             total = 0;

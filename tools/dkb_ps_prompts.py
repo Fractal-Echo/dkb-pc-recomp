@@ -320,11 +320,7 @@ def binding_labels(ini_text=''):
     """{button: label} for A, B, X, Y, L, R, ZL, ZR, PLUS and MINUS: the first key of each bind_ line of a dkb.ini (the
     last line of a button counts; key:default stands for the defaults in its place; a line with no key: entry leaves
     the button no key), the default key for a button without a line. A button whose key has no label is left out."""
-    lines = {}
-    for raw in ini_text.splitlines():
-        m = re.fullmatch(r'\s*bind_(\w+)\s*=\s*(.*?)\s*', raw, re.I)
-        if m and m.group(1).upper() in DEFAULT_KEYS:
-            lines[m.group(1).upper()] = m.group(2)
+    lines = binding_values(ini_text)
     out = {}
     for button, default in DEFAULT_KEYS.items():
         keys = default
@@ -347,17 +343,20 @@ BIND_NAMES = ('A', 'B', 'X', 'Y', 'LCLICK', 'RCLICK', 'L', 'R', 'ZL', 'ZR', 'PLU
               'RSTICK_DOWN')
 
 
-def bind_hash(ini_text=''):
-    """FNV-1a 64 over the sorted 'BIND_<NAME>=<value>' lines (each ended by a newline) of the bind_ lines in a dkb.ini; the
-    last line of a name counts and an empty value counts for nothing (runtime/input_map.c build_from_cfg), values are
-    trimmed as runtime/cfg.c cfg_load trims them. No lines: the offset basis."""
+def binding_values(ini_text):
+    """Read the last nonempty value for each binding, as runtime/cfg.c cfg_load does."""
     values = {}
     for raw in ini_text.splitlines():
         m = re.fullmatch(r'\s*bind_(\w+)\s*=\s*(.*?)\s*', raw, re.I)
-        if m and m.group(1).upper() in BIND_NAMES:
+        if m and m.group(2) and m.group(1).upper() in BIND_NAMES:
             values[m.group(1).upper()] = m.group(2)
+    return values
+
+
+def bind_hash(ini_text=''):
+    """FNV-1a 64 over the sorted 'BIND_<NAME>=<value>' lines, each ended by a newline. No lines: the offset basis."""
     h = 0xcbf29ce484222325
-    for line in sorted(f'BIND_{n}={v}\n' for n, v in values.items() if v):
+    for line in sorted(f'BIND_{n}={v}\n' for n, v in binding_values(ini_text).items()):
         for b in line.encode():
             h = (h ^ b) * 0x100000001b3 & 0xffffffffffffffff
     return h

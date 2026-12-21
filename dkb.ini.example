@@ -94,8 +94,8 @@
 # zstd_check = 0
 
 # Render fixes.
-# Wait for the game to finish rewriting level-of-detail data before the GPU reads it: stops objects flashing in the
-# wrong place and a flat far field for a frame.
+# TotK 1.2.1 only (no effect on Bananza): wait for the game to finish rewriting level-of-detail data before the GPU
+# reads it: stops objects flashing in the wrong place and a flat far field for a frame.
 # lod_guard = 1
 # Fill the driver-reserved constant bank c0 (storage sizes, dispatch size, point size, base instance) instead of zeros.
 # fix_c0 = 1
@@ -287,6 +287,13 @@
 # the window (window_filter) and before the menu is drawn, so the game's HUD is smoothed as well. Changes while the game
 # runs take effect at once.
 # smaa = off
+# Bananza only: the HUD's counters (gold, chips, items, return balloons, life and adrenaline bottles, cannon barrels), its
+# objective line and its hearts: shown (the default), dynamic (faded out, back for 4 s when a counter's number changes, 8 s
+# when the objective's text changes, 4 s after damage and while health is low) or hidden. Changes while the game runs take
+# effect at once; cutscenes and photo mode still hide the HUD.
+# hud_counters = shown
+# hud_objective = shown
+# hud_hearts = shown
 # CRT filter on the finished picture, the game's HUD included, after scaling and SMAA and before the menu: off (the
 # default), lottes_grille (Timothy Lottes' aperture grille), lottes_tv (the same, curved, with a shadow mask), hyllian
 # (Hyllian Fast) or zfast (zfast CRT). crt_lines is its virtual screen's lines: 240 (the default), 480 or 720, at most
@@ -364,8 +371,8 @@
 # lang = en-US
 # System mode reported to the game: docked or handheld.
 # operation_mode = docked
-# Language of the settings menu and the overlay: en, ru, zh-Hans or pt-BR. Default: the system language, Chinese,
-# Russian or Portuguese, English if it is none of them.
+# Language of the settings menu and the overlay: en, ru, zh-Hans, pt-BR or it. Default: the system language, Chinese,
+# Russian, Portuguese or Italian, English if it is none of them.
 # menu_lang = en
 # Show a short hint about the settings menu (F1, or Minus + Plus on a controller) for 15 seconds at start-up: 0 or 1.
 # menu_hint = 1
@@ -476,6 +483,8 @@
 # Gamepad stick dead zone in percent of full deflection (0 to 50). Raise it for a stick that drifts: inside the circle
 # the stick reads centred, and the rest of its travel is scaled to start there.
 # stick_deadzone = 8
+# How far ZL and ZR must be pressed, in percent of their travel (5 to 95), to count as the Switch's digital buttons.
+# trigger_threshold = 50
 # Mouse camera sensitivity (0 to 10; 0 = no mouse camera and no cursor capture).
 # mouse_sens = 1
 # Write the input of this run to a file that replays as a script (docs/controls.md, "Scripted input"). Default: off.

@@ -1315,11 +1315,12 @@ int plat_random(void *out, size_t n) {
 }
 
 // FILE_FLAG_OVERLAPPED handles: a read names its offset, and each thread waits on an event of its own, so concurrent
-// reads on one handle do not share the file pointer or the event.
+// reads on one handle do not share the file pointer or the event. FILE_SHARE_WRITE lets it open a file another handle
+// writes, such as logs/dkb.log, which the bug report reads while the game appends to it (runtime/report.c read_tail).
 PlatFile *plat_file_open(const char *path) {
     wchar_t w[WPATH];
     if (!widen(path, w, WPATH)) return NULL;
-    HANDLE h = CreateFileW(w, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+    HANDLE h = CreateFileW(w, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
                            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED, NULL);
     return h == INVALID_HANDLE_VALUE ? NULL : (PlatFile *)h;
 }

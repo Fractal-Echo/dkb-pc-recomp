@@ -28,8 +28,11 @@ As far as we know, no other static recompilation of a Switch 2 game is public.
 ## Status
 
 **Playable on recent NVIDIA cards, well past the first level.** Players report runs through layer -101, sublayer 200,
-the Glacier layer, Snow World (Layer 500), the Resort and the Tempest layer. The current release is 0.7.0
-(12 December): ambient occlusion, FXAA, Intel XeSS, high-resolution and far shadows, a draw distance setting, a
+the Glacier layer, Snow World (Layer 500), the Resort and the Tempest layer. The current release is 0.7.2
+(17 December), a patch on 0.7.0 about the launcher: updates that recompile only what changed (about a minute instead
+of ten), a launcher that asks before each update and has a Settings page, and the DLC folder in the setup window.
+0.7.1 (17 December) added a dynamic HUD, a trigger threshold and fixes for RecompLauncher, the Groove Layer, ultrawide
+ambient occlusion, macOS and the Steam Deck. 0.7.0 (12 December) brought ambient occlusion, FXAA, Intel XeSS, high-resolution and far shadows, a draw distance setting, a
 Minimal HUD, NVIDIA Reflex, a choice of DLSS model, DLSS on Linux, AMD's machine-learning frame generation on Linux,
 music volume, more game languages, and the RomFS read straight from your `.nup` files. The [latest release](https://github.com/Lucas-blip-png/dkb-pc-recomp/releases/latest) carries
 `DKB-Launcher.exe`, one small Windows file that installs the build tools, builds the game from your own dump (`.nup`,
@@ -128,7 +131,9 @@ stalls in heavy scenes, on first runs and on CPUs with few threads.
 **Next: 0.8.0.** The next release is about:
 - The open crashes (#126, #642, #573, #707), with the input recordings players send.
 - AMD image problems: the stray particles (#524, #571).
-- A HUD that comes back only when a counter changes (#704), and the handheld numbers testers send (#671).
+- A dynamic HUD (#704), now on `bananza`: the counters, the objective and the hearts each shown, hidden or shown only
+  for a few seconds after they change (`hud_counters`, `hud_objective`, `hud_hearts`, F1 > Display); and the handheld
+  numbers testers send (#671).
 - macOS: the next steps of the native Metal back end (#151) beside MoltenVK.
 
 Progress: [roadmap #10](https://github.com/Lucas-blip-png/dkb-pc-recomp/issues/10). If you own a handheld, the
@@ -143,7 +148,7 @@ RecompLauncher on Linux and macOS: [docs/recomp-launcher.md](docs/recomp-launche
 | F2 NVN 2 | ✅ | 700 NVN 2 entry points answered; the game loop runs. 51 new command buffer calls (mesh shaders, VRS, DLSS, push constants…) are accepted but not recorded yet. |
 | F3 Shaders | ✅ | All 4,820 Ampere shader stages of the first 3D scene go through Eglantine's Ampere-to-Maxwell lowering and TotK Recomp's translator to SPIR-V. |
 | F4 Vulkan | ✅ | The title screen and the tutorial's 3D scene render. |
-| F5 Playable | ✅ | Controller, guide movies (VP9), push constants, installer and releases 0.1.0 to 0.7.0. |
+| F5 Playable | ✅ | Controller, guide movies (VP9), push constants, installer and releases 0.1.0 to 0.7.2. |
 | F6 Stability | 🚧 | Device lost on NVIDIA and AMD, RADV hangs and guest crashes in later areas. |
 | F7 Performance | 🚧 | A heavy scene runs at about 58 fps on `bananza`, with a stall of about 0.45 s on area loads. |
 | F8 Image | 🚧 | Missing effects, some textures and terrain details. |
@@ -258,7 +263,7 @@ and `dkb.ini` are kept. A tick box on that screen (or `DKB_NO_UPDATE_CHECK=1`) t
 is to GitHub's release API. The setup zip keeps working as before ([docs/installer.md](docs/installer.md), "Launcher
 and updates").
 
-**Which version of the game?** Base 1.0.0 and update 3.2.0 (title version 458752, the newest). The installer takes either a `.nup` file (the container Eglantine and Eden load; with the 3.2.0 update inside it builds 3.2.0; the base, the update and the DLC can also be separate `.nup` files, given together) or ExeFS and RomFS folders. Other updates are refused by their hashes. The 3.2.0 build installs and boots, and holds 60 fps for 150 s at the start on an RTX 5060 Ti, but nobody has played it yet. Add-on content (DLC) has a reader (an `aoc-<n>` folder beside the executable, [docs/dkb-testing.md](docs/dkb-testing.md)) checked against synthetic packs and a real one, but it has not been tried in the game.
+**Which version of the game?** Base 1.0.0 and update 3.2.0 (title version 458752, the newest). The installer takes either a `.nup` file (the container Eglantine and Eden load; with the 3.2.0 update inside it builds 3.2.0; the base, the update and the DLC can also be separate `.nup` files, given together) or ExeFS and RomFS folders (the DLC can also be a folder, `--dlc <folder>`). Other updates are refused by their hashes. The 3.2.0 build installs and boots, and holds 60 fps for 150 s at the start on an RTX 5060 Ti, but nobody has played it yet. Add-on content (DLC) has a reader (an `aoc-<n>` folder beside the executable, [docs/dkb-testing.md](docs/dkb-testing.md)) checked against synthetic packs and a real one, but it has not been tried in the game.
 
 **Linux?** Preview. The release page carries `DKB-Setup-<version>-linux-x86_64.tar.gz`: the sources and a setup script, not a
 binary. You install the system packages and it builds the game from your dump. The build from source is verified on AMD

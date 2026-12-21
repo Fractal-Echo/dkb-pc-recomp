@@ -25,15 +25,16 @@ from . import state as statefile
 from .events import render
 
 TEXT = Path(__file__).resolve().parent / 'text'
-UI_LANGUAGES = ('en', 'ru', 'zh')
+UI_LANGUAGES = ('en', 'ru', 'zh', 'it')
 NUP_SEP = '|'   # between the files of the .nup field: not a character a Windows file name can hold
 STEP_ORDER = ('check', 'extract', 'lift', 'compile', 'prepare', 'cleanup')
-DKB_STEP_ORDER = ('check', 'dkb_data', 'dkb_translator', 'lift', 'compile', 'dkb_shaders', 'dkb_wide', 'dkb_prompts',
+DKB_STEP_ORDER = ('check', 'dkb_data', 'dkb_aoc_folder', 'dkb_translator', 'lift', 'compile', 'dkb_shaders', 'dkb_wide', 'dkb_prompts',
                   'dkb_fsr4', 'dkb_fsr4fi', 'dkb_dlss', 'dkb_renhdrum', 'dkb_verify', 'cleanup')
 # message parameter -> catalog id prefix of the names that replace its raw values
 PARAM_NAMES = {'lang': 'lang.', 'known': 'lang.', 'step': 'step.', 'input': 'param.input.'}
 LANG_RU = 0x19   # primary language id of Russian in a Windows LANGID
 LANG_ZH = 0x04   # primary language id of Chinese, Simplified or Traditional, in a Windows LANGID
+LANG_IT = 0x10   # primary language id of Italian in a Windows LANGID
 
 
 def load_texts(lang):
@@ -88,11 +89,13 @@ def flat(value):
 
 def windows_ui_language():
     """'ru' when the display language (Windows; elsewhere LC_ALL, LC_MESSAGES or LANG) is Russian, 'zh' when it is
-    Chinese, else 'en'."""
+    Chinese, 'it' when it is Italian, else 'en'."""
     if os.name != 'nt':
         loc = (os.environ.get('LC_ALL') or os.environ.get('LC_MESSAGES') or os.environ.get('LANG') or '').lower()
         if loc.startswith('ru'):
             return 'ru'
+        if loc.startswith('it'):
+            return 'it'
         return 'zh' if loc.startswith(('zh', 'chinese')) else 'en'
     try:
         langid = ctypes.windll.kernel32.GetUserDefaultUILanguage()
@@ -101,11 +104,13 @@ def windows_ui_language():
     primary = langid & 0x3ff
     if primary == LANG_RU:
         return 'ru'
+    if primary == LANG_IT:
+        return 'it'
     return 'zh' if primary == LANG_ZH else 'en'
 
 
 def default_game_language(ui):
-    return {'ru': 'ru', 'zh': 'zh-Hans'}.get(ui, 'en-US')
+    return {'ru': 'ru', 'zh': 'zh-Hans', 'it': 'it'}.get(ui, 'en-US')
 
 
 def gib(n):
@@ -134,6 +139,7 @@ class Form:
     exefs: str = ''
     romfs: str = ''
     package: str = ''
+    dlc: str = ''   # Bananza: --dlc, an extracted add-on content folder (optional)
     nup: str = ''
     romfs_in_place: bool = False   # Bananza: --romfs-in-place, the game reads the RomFS folder where it is
     dlss: str = ''   # Bananza: the same for NVIDIA DLSS
@@ -180,6 +186,8 @@ class Form:
                     found.append('dkb.need_' + name)
             if self.package.strip() and not Path(self.package.strip()).is_dir():
                 found.append('dkb.need_package')
+            if self.dlc.strip() and not Path(self.dlc.strip()).is_dir():
+                found.append('dkb.need_dlc')
             return found
         if not update:
             for name in ('base', 'update', 'keys'):
@@ -204,7 +212,7 @@ class Form:
         if self.game == 'bananza':
             cmd += ['--game', 'bananza']
             fields = (*(('--nup', f) for f in self.nup_files()), ('--exefs', self.exefs), ('--romfs', self.romfs), ('--package', self.package),
-                      ('--lang', self.lang), ('--dest', self.dest))
+                      ('--dlc', self.dlc), ('--lang', self.lang), ('--dest', self.dest))
         for flag, value in fields:
             if value.strip():
                 cmd += [flag, value.strip()]
@@ -235,6 +243,39 @@ class Form:
                 if value is not None:
                     cmd += ['--' + flag.replace('_', '-'), str(value)]
         return cmd
+
+
+# ---- dkb.ini settings of the launcher's Settings page ----------------------------------------------------------
+
+# (key, section, default, choices, editable): the keys dkb.ini.example documents under these sections, with its default
+# and the values it lists. A fixed choice is a readonly list; an editable one offers common values and takes others.
+INI_KEYS = (
+    ('window_mode', 'display', 'windowed', ('windowed', 'borderless', 'fullscreen'), False),
+    ('output_res', 'display', '1920x1080', ('1280x720', '1920x1080', '2560x1440', '3840x2160'), True),
+    ('scene_res', 'display', 'auto', ('auto', 'full', '1.5', '2.0', '3.0'), True),
+    ('upscaler', 'display', 'fsr', ('fsr', 'bilinear', 'dlss', 'fsr3', 'fsr4'), False),
+    ('aspect', 'display', 'fit', ('fit', 'stretch'), False),
+    ('fps_limit', 'frame rate', '60', ('30', '40', '45', '60', '90', '120', '144', 'display', 'unlimited'), True),
+    ('volume', 'audio', '100', ('0', '25', '50', '75', '100'), True),
+    ('rumble', 'input', '1', ('0', '1'), False),
+    ('rumble_strength', 'input', '130', ('0', '50', '100', '130', '200', '300'), True),
+    ('trigger_threshold', 'input', '50', ('5', '25', '50', '75', '95'), True),
+)
+
+
+def ini_values(text):
+    """The value of each INI_KEYS key: the active line of dkb.ini's text (ini.get_value), else the example's default."""
+    return {key: ini.get_value(text, key) or default for key, _s, default, _c, _e in INI_KEYS}
+
+
+def ini_changes(text, old, new):
+    """text with the keys whose value differs between old and new written (ini.set_value); the others stay as they
+    are, commented or not. An emptied value counts as unchanged."""
+    for key, section, _d, _c, _e in INI_KEYS:
+        value = new.get(key, '').strip()
+        if value and value != old.get(key):
+            text = ini.set_value(text, key, value, section)
+    return text
 
 
 # ---- the launcher ------------------------------------------------------------------------------------------------
@@ -276,6 +317,7 @@ class Settings:
     """launcher.json in the base folder: the install folder and whether to look for a new release at start."""
     dest: str = ''
     check_updates: bool = True
+    skip_tag: str = ''   # the release the player chose "Skip this version" for: the window stops asking about that one
 
     @classmethod
     def load(cls, base):
@@ -286,15 +328,16 @@ class Settings:
         if not isinstance(data, dict):
             return cls()
         return cls(dest=data['dest'] if isinstance(data.get('dest'), str) else '',
-                   check_updates=data.get('check_updates') is not False)
+                   check_updates=data.get('check_updates') is not False,
+                   skip_tag=data['skip_tag'] if isinstance(data.get('skip_tag'), str) else '')
 
     def save(self, base):
         path = Path(base) / SETTINGS
         tmp = path.with_name(SETTINGS + '.tmp')
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            tmp.write_text(json.dumps({'dest': self.dest, 'check_updates': self.check_updates}, indent=1,
-                                      ensure_ascii=False) + '\n', encoding='utf-8')
+            tmp.write_text(json.dumps({'dest': self.dest, 'check_updates': self.check_updates,
+                                  'skip_tag': self.skip_tag}, indent=1, ensure_ascii=False) + '\n', encoding='utf-8')
             os.replace(tmp, path)
         except OSError:
             pass
@@ -346,6 +389,19 @@ def update_status(offer, error, allow_downgrade=False):
     if offer.direction < 0:
         return ('ui.update_older', {'tag': offer.tag}), update.may_install(offer, allow_downgrade)
     return ('ui.update_none', {}), False
+
+
+def next_check_ms(error):
+    """Milliseconds until the launcher's next release check: 15 minutes after a check that failed (offline, so the
+    next one soon finds the network back), 6 hours after one that was answered."""
+    return 15 * 60 * 1000 if error else 6 * 3600 * 1000
+
+
+def should_ask(offer, offered, skip_tag, asked_tag):
+    """True when the window should ask the player about this check's answer: an installable release newer than this
+    one (offered, from update_status) whose tag is neither the skipped one (saved) nor the one already asked in this
+    window (asked_tag)."""
+    return bool(offered and offer is not None and offer.direction > 0 and offer.tag not in (skip_tag, asked_tag))
 
 
 def release_page(url):

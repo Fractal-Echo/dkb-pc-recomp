@@ -85,6 +85,14 @@ uint32_t kern_stall_count(void);       // kernel.c
 enum { PERF_LOCK_TEXTURE, PERF_LOCK_POOL, PERF_LOCK_MIRROR, PERF_LOCK_GEN, PERF_LOCK_N };
 void perf_lock_wait(int lock, uint64_t ns);
 void perf_present(uint64_t frame);
+// Recomp Achievements (achievements.c): ach_init before rt_boot, ach_frame every present, ach_event with the
+// event name an achievement of the dkb-pc-recomp list uses (earlier: a loaded save already had it).
+void ach_init(void);
+void ach_frame(void);
+void ach_event(const char *name, int earlier);
+void ach_save_commit(const char *old_root, const char *new_root);   // fs_host.c save_commit_locked
+int probe_achievements(void);   // --probe-achievements
+int ach_selftest(void);         // the event rules, for --selftest; returns the failures
 void perf_summary_flush(void);                  // prints the frame-time summary of the running period (exit); the 60 s lines come from perf_present
 void gfx_exit_log(void);                        // back end's lines for the exit summary (weak no-op in prof_win.c)
 int vk_backend_selftest(void);                  // replay write-back deduplication cases; failures (vk_backend.c)
@@ -331,7 +339,6 @@ static inline int kern_preempt_pending(const void *thread) { return __atomic_loa
 extern int kern_host_track;
 static inline int *kern_host_depth(void *thread) { return (int *)thread + 1; }
 void kern_host_left(void *thread);                         // back at depth 0 with a preempt request pending
-int kern_core_diag_on(void);                               // DKB_CORE_DIAG
 void kern_core_diag_frame(uint64_t frame, uint64_t interval_ns);   // perf_present, every present (also logs the
                                                            // asynchronous preemption counters)
 // perf_present, every present: closes the frame's core wait counters (kernel.c); log bit 0 logs this frame, bit 1 the
@@ -417,6 +424,8 @@ void rt_patch_switch(int set, int on);                     // at run time (live 
 void *rt_patch_page(void);                                 // the page the patched code reads (NULL without the table)
 void rt_guard_stats(uint64_t *checks, uint64_t *misses);   // pointer guards run and page-cache misses since the last call
 void dkb_camera_init(void);                                // camera patch callbacks, before hostfn_seal
+void dkb_hud_init(void);                                   // HUD pane builder callback (dkb_hud.c), before hostfn_seal
+void dkb_hud_tick(void);                                   // hud_counters/objective/hearts fades; each present
 void dkb_map_init(void);                                   // map screen enter and exit callbacks, before hostfn_seal
 void dkb_map_file_opened(const char *path);                // a stage file open ends the map bindings (input.c)
 void frame_step_init(void);                                // after rt_patches_init: the real-time step's first value

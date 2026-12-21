@@ -61,6 +61,8 @@ typedef struct Mixer {
     _Atomic int playing; int ready;                // ready: the callback's own state
     int target, period;                            // output target and device period, frames (output_open)
     uint64_t stall_ns;
+    uint64_t stalled_since; unsigned stall_reports;   // render thread: a stall long enough to log (audio_mixer_fill)
+    char out_name[128]; uint64_t out_checked; unsigned out_moves;   // render thread: the device the output plays on
     _Atomic uint64_t pulled_ns;                    // kern_now_ns of the device's last request, 0 before the first
     _Atomic uint64_t flush_until; _Atomic unsigned stop_epoch; unsigned callback_epoch;
     EffectState *effect; int *effect_order; unsigned effect_reported;
@@ -321,8 +323,36 @@ static void output_open(Mixer *m, int rate) {
 int audio_mixer_fill(AudioRenderer *r, uint64_t now, int64_t *have, int64_t *target, int64_t *period) {
     Mixer *m = r->mixer;
     if (!m || !m->device_ok || !atomic_load_explicit(&m->playing, memory_order_acquire)) return 0;
+    // The output follows the system's default device. When that changes on its own (a DualSense on USB reconnecting
+    // makes its speaker the default on Windows, #762), the game goes silent on the screen's speakers with nothing in
+    // the log: once a second, say which device the output now plays on.
+    if (now - m->out_checked > 1000000000ull) {
+        m->out_checked = now;
+        const char *name = SDL_GetAudioDeviceName(SDL_GetAudioStreamDevice(m->stream));
+        if (name && strcmp(name, m->out_name)) {
+            if (m->out_name[0] && m->out_moves++ < 20)
+                rt_log("audio: the output moved from '%s' to '%s' (the system's default output device changed)", m->out_name,
+                       name);
+            snprintf(m->out_name, sizeof m->out_name, "%s", name);
+        }
+    }
     uint64_t pulled = atomic_load_explicit(&m->pulled_ns, memory_order_acquire);
-    if (!pulled || (now > pulled && now - pulled > m->stall_ns)) return 0;
+    if (!pulled || (now > pulled && now - pulled > m->stall_ns)) {
+        // A device that stops asking for a second or more (an HDMI or Bluetooth output that went away, a monitor in
+        // power saving) leaves the game silent with nothing in the log: say when it stops and when it asks again (#762).
+        if (pulled && !m->stalled_since && now - pulled > 1000000000ull && m->stall_reports < 20) {
+            m->stalled_since = pulled;
+            m->stall_reports++;
+            const char *name = SDL_GetAudioDeviceName(SDL_GetAudioStreamDevice(m->stream));
+            rt_log("audio: the output device '%s' has asked for nothing for %.1f s; the renderer keeps time on its own",
+                   name ? name : "?", (now - pulled) / 1e9);
+        }
+        return 0;
+    }
+    if (m->stalled_since) {
+        rt_log("audio: the output device asks for audio again after %.1f s", (now - m->stalled_since) / 1e9);
+        m->stalled_since = 0;
+    }
     *have = (int64_t)(atomic_load(&m->wr) - atomic_load_explicit(&m->rd, memory_order_acquire));
     *target = m->target;
     *period = m->period > 0 ? m->period : m->frame;

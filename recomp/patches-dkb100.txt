@@ -125,6 +125,14 @@ site mousecamera main 17357c0 bd407260 bd407260 94346aa0   # SnapEnd manual inpu
 site mousecamera main 173587c aa0003f3 aa0003f3 94346a71   # AcceptRequest manual input check
 
 
+# HUD elements shown, dynamic or hidden (#704, runtime/dkb_hud.c). The layout loader's pane builder (main+3e0804, a
+# switch on the block magic: pan1, pic1, txt1, prt1, ...) returns each new pane in x0 through one epilogue; a BL after
+# its first kept ldp calls pane_built through patch page +0x2d0, which notes HudMain's and HudStatus's panes. The
+# builder saved LR in its prologue and restores it after, so the BL keeps its return. The BL assumes the patch page is
+# at main+0x2450000 (recomp/layout.py).
+set hudpanes DKB_HUD_PANES 1
+site hudpanes main 3e094c a9484ff4 a9484ff4 9481be61  # ldp x20, x19 in the pane builder's epilogue, x0 = the pane
+
 # The 3D map screen's state, as in patches-dkb458752.txt (3.2.0 f7e3a0 and f7e400): the enter handler (main+e47b70) and the
 # exit handler (main+e47bd0), BL to patch page +0x290 / +0x2a0 after the kept str x19. The BL assumes the patch page is at
 # main+0x2450000 (recomp/layout.py).

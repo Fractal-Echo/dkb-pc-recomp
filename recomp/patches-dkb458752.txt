@@ -130,6 +130,14 @@ site mousecamera main 192b690 bd407260 bd407260 943b92ec  # SnapEnd manual input
 # vertical mouse activity, taking the native activity branch at 173589c to 17358c8.
 site mousecamera main 192b74c aa0003f3 aa0003f3 943b92bd  # AcceptRequest manual input check  [1.0.0 173587c]
 
+# HUD elements shown, dynamic or hidden (#704, runtime/dkb_hud.c). The layout loader's pane builder (main+3665cc, a
+# switch on the block magic: pan1, pic1, txt1, prt1, ...) returns each new pane in x0 through one epilogue; a BL after
+# its first kept ldp calls pane_built through patch page +0x2d0, which notes HudMain's and HudStatus's panes. The
+# builder saved LR in its prologue and restores it after, so the BL keeps its return. The BL assumes the patch page is
+# at main+0x2810000 (recomp/layout.py).
+set hudpanes DKB_HUD_PANES 1
+site hudpanes main 366714 a9484ff4 a9484ff4 9492a6ef  # ldp x20, x19 in the pane builder's epilogue, x0 = the pane  [1.0.0 3e094c]
+
 # The 3D map screen's state: its enter handler (main+f7e3a0) and exit handler (main+f7e400) each run once per map open and
 # close and at no other time (the pause menu does not run them; found with DKB_FNPROF, tools/fnprof_diff.py). Both open with
 # `hint; stp x29, x30, [sp, #-32]!; str x19, [sp, #0x10]`, so LR is already saved by the stp. After the kept str, a BL to patch page +0x290

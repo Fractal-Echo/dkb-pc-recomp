@@ -1,65 +1,38 @@
-DKB Recomp 0.7.0: a static recompilation of *Donkey Kong Bananza* (Switch 2) to a native Windows exe with a Vulkan renderer. It is still experimental (0.x). This release is about the picture and the frame rate: ambient occlusion, FXAA, Intel XeSS, high-resolution and far shadows, a draw distance setting, NVIDIA Reflex, a choice of DLSS model, DLSS on Linux, AMD's machine-learning frame generation on Linux, and the RomFS read straight from your `.nup` files.
+DKB Recomp 0.7.2: a static recompilation of *Donkey Kong Bananza* (Switch 2) to a native Windows exe with a Vulkan renderer. It is still experimental (0.x). This is a patch release on top of 0.7.1, about the launcher: updates that recompile only what changed, a launcher that asks before each update, a Settings page before the game starts, the DLC folder in the setup window, and the settings menu in Italian.
 
 **The packages hold no game data, and no release ever will.** You build the game on your own PC from your own dump of **1.0.0 or the 3.2.0 update**, given as a `.nup` or `.nx` file or as ExeFS and RomFS folders. Other updates are not supported.
 
-## What is new since 0.6.0
+## What is new since 0.7.1
 
-### Picture (F1 > Display, all off by default)
-- **Ambient occlusion** (`ao = medium|high`), adapted from Super Odyssey's GTAO: contact shadows in corners and under objects.
-- **FXAA** (`smaa = fxaa`): the cheapest anti-aliasing, one compute pass instead of SMAA's three.
-- **Intel XeSS** as an upscaler (`upscaler = xess`, Windows), with Intel's `libxess.dll` beside `dkb.exe`.
-- **Decoration draw distance** (`draw_distance`, 100 % by default): at 50 % the game draws about 45 % fewer objects a frame, for weak CPUs and GPUs.
-- **High-resolution shadows** (`shadow_high`, a 4096 shadow map) and **far shadows** (`shadow_far`, the sun's shadow reaches 700 m instead of 350).
-- **Minimal HUD** (`hud_minimal`, #704): the gold, chip, item, balloon and bottle counters slide out and stay out. The hearts stay. A HUD that comes back only when a number changes is still open in #704.
+### Updates in about a minute instead of ten
+- **An update recompiles only what changed.** Until now every update relifted the game and recompiled all 431 objects: on a Ryzen 7 5700X (6 jobs, the default) going from 0.7.1 to the next version took 682 s, 487 of them compiling. The setup now keeps its work folder (`.dkb-setup`, about 1.2 GB) beside the install folder instead of inside each new release folder, keeps the generated C and objects after the install, and compiles from a copy of the runtime that changes only where the files do. On the same PC an update with one runtime file changed took **58 s** (0.8 s of compiling), one with no code change **52 s**. This works the same through RecompLauncher.
+- **The update to 0.7.2 itself still builds everything once**, because the work folder moves. The updates after it are the quick ones.
+- The finish screen's *Delete build files* and `--clean` still free the 1.2 GB if you need the space; the next update then builds everything again.
 
-### Upscalers and frame generation
-- **DLSS model** (`dlss_preset`, F1 > Display under DLSS, #727): Automatic, J, K, L or M. Automatic keeps K, and L in Ultra Performance.
-- **DLSS on update 3.2.0 at the default `dlss_mode = auto`** and at `ultra_performance`, where 0.6.0 fell back to the game's own upscaler.
-- **DLSS Super Resolution on Linux (#715, thanks @roverdrubber)**, through the proprietary NVIDIA driver's NGX; setup fetches the model after you accept NVIDIA's license.
-- **AMD FSR 4 machine-learning frame generation on Linux (#713, #714, thanks @roverdrubber)**: `frame_gen_by = fsr4` at 2x. Setup makes the shader pack from AMD's own DLL after you accept AMD's license; nothing of AMD's is in the release. Tested on RADV with an RX 7900 XTX. On Windows it stays a `dkb.ini` setting for developers.
-- **Cheaper DLSS before tonemapping (#703, thanks @Marjaperse)**, and its follow-ups across split submissions and for the texture LOD bias (#693, #694).
+### The launcher (`DKB-Launcher.exe`)
+- **It asks about each new release (thanks @belezuera, #778)**: it checks when it opens, again every 6 hours while it stays open, and every 15 minutes when it is offline, then asks: *Update now*, *Later* or *Skip this version*. A skipped version stays skipped; a newer one asks again.
+- **Settings before the game starts (#778)**: a Settings page on the home screen for the window mode, output and 3D scene resolution, upscaler, picture shape, frame rate limit, volume, vibration and trigger threshold. It writes the same `dkb.ini` the in-game F1 menu uses, only the rows you change, and *Open dkb.ini* opens the file for everything else.
+- **The DLC folder in the setup window**: the setup form has an optional *DLC folder* row for an extracted add-on content folder (before, only the command line's `--dlc` and RecompLauncher took it).
 
-### Frame rate
-- **NVIDIA Reflex** (`reflex = 1`, or `2` with boost; F1 > Frame rate), through `VK_NV_low_latency2`: a C rewrite of Hookshot's.
-- **"Match monitor" frame rate limit** (`fps_limit = match`): the monitor's rate divided evenly to the ceiling, 72 fps on a 144 Hz monitor.
-- **59.94 Hz and 119.88 Hz monitors** no longer drop a frame every 17 s: the 60 Hz ticks follow the monitor's real rate when it is within 0.5 %.
-- **The real-time step ceiling stops at 240 fps** (#411): lifting it no longer runs Emerald Rush at an unbounded rate.
-
-### Sound, language and controls
-- **Music volume** (`music_volume`, F1 > Sound), on the game's own music submix.
-- **More game languages in F1 > Game (#677)**: English (UK), Français (Canada), Español (Latinoamérica), and Thai on 3.2.0.
-- **DualSense speaker volume (#729, thanks @Marjaperse)**: `renhdrum_speaker` (F1 > Controls), 0 mutes the controller speaker and keeps the haptics and adaptive triggers.
-- **RenHDrum detailed haptics on Linux (#699, thanks @EdiBOI25).**
-- **Map screen keys**: the 3D map has built-in mouse and wheel defaults on top of your `bind_map_` lines (#637).
-
-### Setup and loading
-- **The RomFS read straight from your `.nup` files (#545)**: tick "Use the RomFS where it is" and setup checks every file in place instead of writing the 9 GB `romfs.bin`.
-- **Linux setup**: an install path with a space no longer breaks the shader translator build (#702), and the lifter's `numpy` and Arch's `tk` are listed (#712).
-- **macOS setup** builds the shader translator with Apple's own clang and linker (#695).
-- **Intel GPUs: Quit game closes at once (#3)** instead of waiting up to minutes for a pipeline build.
-
-### Fixes
-- The boss name card keeps its width on ultrawide displays (#701, thanks @cirnoice9).
-- A shader program taken over mid-draw can no longer mix two programs' data (#700, thanks @roverdrubber), plus #696's review follow-ups.
-- macOS: the MoltenVK terrain stays in fewer render passes (#697) and builds again (#692), thanks @anthonyyya.
-- NVN 2 calls the game makes are all recorded or documented as harmless (#6 closed).
-
-### For testers (off by default)
-- `DKB_GPU_TIMESTAMPS=1`: GPU timestamps that follow the GPU busy time. `DKB_SPIRV_INLINE=1`: inlined shader helpers. `DKB_ZSTD_NATIVE=1`: the host's zstd for the game's `.zs` files. `DKB_TRACE=dirty`: the dirty-page census. RomFS slow-read lines now split the read from making the game's buffer writable (#706).
+### Menu and logs
+- **The settings menu and the overlay speak Italian (thanks alewe).**
+- **Audio (#762, thanks @icaromiguelxbox-art)**: the log says when the audio output moves to another device (a DualSense on USB that reconnects can become Windows' default output, and the sound goes to the controller), and when the output device stops asking for audio and starts again.
+- **AMD GPU resets (#776, thanks @gagawawa)**: when AMD's Windows driver resets a hung GPU it returns `VK_ERROR_UNKNOWN`, and the log now gets the same report as a lost device: the GPU breadcrumbs that say which submission hung, and the video memory in use.
+- **`DKB_GS_EMULATE=1`** runs the macOS geometry fallback on a GPU that has a geometry stage, so it can be tested on Windows.
 
 ## Issues fixed or answered
 
-#3 (Quit game on Intel), #6, #411, #545, #637, #677, #695, #702, #704 (the Minimal HUD; the dynamic one stays open), #706, #708, #709, #712, #727. (Checked on 12 Dec against the issues closed since v0.6.0.)
+#762 (logging), #776 (logging), #778. Still waiting on players: #450, #769, #775, #776 (`fmz = 0`).
 
 ## Thanks
 
-roverdrubber (DLSS on Linux #715, AMD's ML frame generation #713 and #714, #696, #700), Marjaperse (DualSense speaker volume #729, the cheaper pre-tonemap scan #703, #693, #694), EdiBOI25 (RenHDrum on Linux, #699), anthonyyya (macOS, #692 and #697), cirnoice9 (the boss card on ultrawide, #701), joaqu1m (the game languages, #677), and the people whose logs found the bugs: Galcian79 (#702), maximalgamer-gif (#710, #712), andot and HomeStarRunnerTron (#695, #708), Zagrack (#3), NoireOvO (#411), mihkeh (#545), lautaroignacio (#450), slumlorddaddy (#709), Paulnou (#706), evanft (#727) and everyone who sent saves and recordings. Thank you.
+belezuera (#778), alewe (the Italian menu), icaromiguelxbox-art (#762), gagawawa (#776), and everyone who sent logs, saves and recordings. Thank you.
 
 ## Download
 
 | Package | For | Status |
 |---|---|---|
-| `DKB-Launcher.exe` | Windows 10/11 x64 | The simplest way. Put it in a folder of its own and start it. It downloads the tools zip below, checks its SHA-256, builds the game from your dump and offers each later release with one click (docs/installer.md, "Launcher and updates"). |
+| `DKB-Launcher.exe` | Windows 10/11 x64 | The simplest way. Put it in a folder of its own and start it. It downloads the tools zip below, checks its SHA-256, builds the game from your dump, has a Settings page, and asks before each later release (docs/installer.md, "Launcher and updates"). |
 | `DKB-Setup-<version>-windows.zip` | Windows 10/11 x64 | Supported. Carries its own tools and the installer window: unpack, run `DKB-Setup.exe`, pick your dump. |
 | `dkb-release.txt` | the launcher | The version, file names, sizes and SHA-256 the launcher checks. |
 | `DKB-Setup-<version>-linux-x86_64.tar.gz` | Linux x86-64, kernel 6.7 or later | Preview. Source package with `setup.sh`. You install the system packages it lists (`./setup.sh --check`), then it runs the command-line installer. |
@@ -76,13 +49,14 @@ roverdrubber (DLSS on Linux #715, AMD's ML frame generation #713 and #714, #696,
 ## Known issues
 
 - Crashes without a reproduction here yet: #126 (Lagoon to Hilltop tunnel), #642 and #573 (game objects freed while in use), #707. A save or an input recording (F1) helps most.
-- Stray particles (sparks, orange droplets) in some places on AMD (#524, #571), and a dark orange haze in one frozen-layer room on one laptop (#450).
+- Stray particles (sparks, orange droplets) in some places on AMD's Windows driver (#524, #571), and a dark orange haze in one frozen-layer room on one laptop (#450).
 - On CPUs with 4 to 6 threads, heavy scenes such as the Hilltop Layer stay around 50 to 56 fps on 4 threads, limited by the game's own code (#141). `draw_distance = 50` draws about 45 % fewer objects.
+- macOS runs well below full speed: Metal has no geometry stage and no 64-bit floats, so both are emulated (#769, #151).
 - DLSS with `scene_res = full` runs as DLAA at the full output size, which costs a lot of GPU time at 4K (#709); `scene_res = auto` is the fast setting.
 
 ## Reporting a bug
 
-Open an issue with the log (`logs/dkb.log`), the build line at its top (`dkb 0.7.0+<commit>`), your GPU and driver, and what you did before it failed. F1 > Menu > Save bug report packs the logs, `dkb.ini` and the last input recording into one zip. **Never share generated files, keys or screenshots that show game content.** Questions and chat: the [Discord server](https://discord.gg/kCkDsqu37y) (#help, #bugs, and #brasil in Portuguese).
+Open an issue with the log (`logs/dkb.log`), the build line at its top (`dkb 0.7.2+<commit>`), your GPU and driver, and what you did before it failed. F1 > Menu > Save bug report packs the logs, `dkb.ini` and the last input recording into one zip. **Never share generated files, keys or screenshots that show game content.** Questions and chat: the [Discord server](https://discord.gg/kCkDsqu37y) (#help, #bugs, and #brasil in Portuguese).
 
 ## Support the project
 
@@ -90,4 +64,4 @@ Tips go to [ko-fi.com/lucasblippng](https://ko-fi.com/lucasblippng) or [GitHub S
 
 Roadmap: #10.
 
-**Full Changelog**: https://github.com/Lucas-blip-png/dkb-pc-recomp/compare/v0.6.0...v0.7.0
+**Full Changelog**: https://github.com/Lucas-blip-png/dkb-pc-recomp/compare/v0.7.1...v0.7.2

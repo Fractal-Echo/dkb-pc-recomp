@@ -13,7 +13,6 @@ Release (docs/installer.md "Release layout"), root = the unpacked folder:
     data/shader_list.tsv    the MacNativeGames shader list
     dkb.ini.example
     VERSION                 the release version, one line
-    temp/                   the default temp folder (created)
 
 Linux release (the AppImage's folder, docs/installer.md "Linux release"): python/bin/python3 (python-build-standalone,
 with tkinter), llvm/ with clang, lld and llvm-ar plus llvm/sysroot (the glibc headers and libraries the game links
@@ -24,7 +23,8 @@ Python the release ships, with the same packages), else this Python; toolchain/l
 runtime/ as the sources with build/install-rtlib/libdkbrt.a (tools/build_game.py --make-runtime-lib --out
 build/install-rtlib); MSYS2 UCRT64 ninja.exe; toolchain/hactool; build/xlate/dkb_xlate.exe; the shader list from
 refs/MacNativeGames; build/install-temp. The version is VERSION with -dev and the commit: 0.1.0-dev+973c626. On Linux,
-dev mode takes clang, lld and ninja from PATH and the system's libraries (no deps folder, no SDL3 copy).
+dev mode takes clang, lld and ninja from PATH and the system's libraries (no deps folder, no SDL3 copy), and the work
+folder goes beside the install folder, as in a release.
 """
 import os
 import shutil
@@ -114,9 +114,12 @@ def release_layout(root):
         dlls=(root / 'bin' / 'SDL3.dll', root / 'bin' / 'libopus-0.dll') if WIN else (root / 'bin' / 'libSDL3.so.0',),
         shader_list=root / 'data' / 'shader_list.tsv',
         ini_example=root / 'dkb.ini.example',
-        # Linux: None, the install folder's .setup-temp (installer/cli.py): the AppImage is mounted read-only, and on
-        # a Steam Deck /home is often too full for the generated C while the install folder is on the SD card
-        temp=root / 'temp' if WIN else None,
+        # None: the work folder goes beside the install folder (bananza.py work_folder, .dkb-setup). The launcher
+        # unpacks every release into a new versions/<tag> folder, so a work folder inside the release would start
+        # empty at each update and the generated C and objects could never be reused; the AppImage is mounted
+        # read-only, and on a Steam Deck /home is often too full for the generated C while the install folder is on
+        # the SD card.
+        temp=None,
         sysroot=None if WIN else root / 'llvm' / 'sysroot')
 
 
@@ -160,7 +163,9 @@ def dev_layout_posix(root):
         runtime=root / 'runtime', runtime_lib=root / 'build' / 'install-rtlib' / 'libdkbrt.a',
         ninja=Path(ninja) if ninja else root / 'toolchain' / 'ninja-missing',
         hactool=root / 'toolchain' / 'hactool' / 'hactool', xlate=root / 'build' / 'xlate' / 'dkb_xlate',
-        shader_list=None, ini_example=root / 'dkb.ini.example', temp=root / 'build' / 'install-temp')
+        # temp=None: the work folder beside the install folder, as in the release (release_layout): the Linux source
+        # package is unpacked anew at every update, and a work folder inside it could never be reused.
+        shader_list=None, ini_example=root / 'dkb.ini.example', temp=None)
 
 
 def find(root=None):

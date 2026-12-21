@@ -2,10 +2,10 @@
 
 A front end over the CLI (docs/installer.md): it collects the game files, the keys file path, the game language and the
 install folder, runs `python -m installer ...` as a subprocess and shows its JSON events. Decisions live in guilogic.py;
-this file only draws. The window text is in installer/text/<en|ru|zh>.json under "ui.*" and "launcher.*" ids.
+this file only draws. The window text is in installer/text/<en|ru|zh|it>.json under "ui.*" and "launcher.*" ids.
 
     --selftest [--shots DIR]   build every screen in each language and close by itself (PNG per screen with --shots)
-    --lang en|ru|zh            window language (default: the Windows display language)
+    --lang en|ru|zh|it         window language (default: the Windows display language)
 
 Started by the launcher (installer/launcher/launcher.c: --base <DKB-Recomp> --launcher <exe>) the window also has a
 home screen: Play, the release check at start (off with the screen's tick box, --no-update-check or
@@ -41,10 +41,10 @@ from . import ini
 from . import layout as layouts
 from . import update
 from .runner import InstallError
-from .guilogic import (DKB_STEP_ORDER, NUP_SEP, DONE, FAILED, GAME_EXE, PENDING, RUNNING, SKIPPED, UI_LANGUAGES, Catalog, Form, Launcher, Model,
-                       Process, Settings, amount, default_dest, default_game_language, describe_event, install_state,
-                       libraries_failed, parse_line, play_command, play_env, previous_version, release_page, run_precompile,
-                       update_status, warm_command, windows_ui_language, _run_precompile_proc)
+from .guilogic import (DKB_STEP_ORDER, INI_KEYS, NUP_SEP, DONE, FAILED, GAME_EXE, PENDING, RUNNING, SKIPPED, UI_LANGUAGES, Catalog, Form, Launcher, Model,
+                       Process, Settings, amount, default_dest, default_game_language, describe_event, ini_changes, ini_values, install_state,
+                       libraries_failed, next_check_ms, parse_line, play_command, play_env, previous_version, release_page,
+                       run_precompile, should_ask, update_status, warm_command, windows_ui_language, _run_precompile_proc)
 
 POLL_MS = 100
 GLYPH = {PENDING: '\u25cb', RUNNING: '\u25b6', DONE: '\u2714', SKIPPED: '\u2013', FAILED: '\u2716'}
@@ -174,6 +174,9 @@ class App:
         self.offer = None                # the latest release (update.Offer) once the check answered
         self.update_line = (('ui.update_checking' if check_updates else 'ui.update_off'), {})
         self.update_offered = False
+        self.check_timer = None          # the pending root.after id of the next timed check
+        self.ask_offer = None            # an offer to ask the player about, once the home screen shows
+        self.asked_tag = ''              # the tag asked about in this window: asked once per window
         self.update_stop = threading.Event()
         self.precompile_stop = threading.Event()
         self.precompile_running = False
@@ -192,7 +195,7 @@ class App:
         self.run_args = run_args or {}   # extra CLI options for tests: temp, verify
         self.log_entries = []            # events and raw lines of the run, rendered by render_log
         self.bound = []                  # (widget, option, id, params) retranslated on a language switch
-        self.vars = {n: tk.StringVar() for n in ('base', 'update', 'keys', 'nup', 'exefs', 'romfs', 'package', 'dest')}
+        self.vars = {n: tk.StringVar() for n in ('base', 'update', 'keys', 'nup', 'exefs', 'romfs', 'package', 'dlc', 'dest')}
         self.vars['lang'] = tk.StringVar()
         self.fsr4_var = tk.BooleanVar(value=False)   # Bananza: AMD FSR 4 wanted
         self.fsr4_accepted = False                   # the license of fsr4.TAG was accepted in this window
@@ -257,7 +260,7 @@ class App:
                        'precompile': self.build_precompile()}
         if launcher:
             self.run_args.setdefault('temp', launcher.temp)
-            self.frames.update(home=self.build_home(), update=self.build_update())
+            self.frames.update(home=self.build_home(), update=self.build_update(), settings=self.build_settings())
         self.vars['lang'].set(self.lang_label(self.lang_code))
         self.vars['dest'].trace_add('write', lambda *_: self.refresh_form())
         if launcher:
@@ -397,7 +400,7 @@ class App:
                 ('keys', 'ui.keys', 'ui.pick_keys'))
         if self.game == 'bananza':
             rows = (('nup', 'dkb.ui.nup', 'dkb.ui.pick_nup'), ('exefs', 'dkb.ui.exefs', 'dkb.ui.pick_exefs'),
-                    ('romfs', 'dkb.ui.romfs', 'dkb.ui.pick_romfs'), ('package', 'dkb.ui.package', 'dkb.ui.pick_package'))
+                    ('romfs', 'dkb.ui.romfs', 'dkb.ui.pick_romfs'), ('package', 'dkb.ui.package', 'dkb.ui.pick_package'), ('dlc', 'dkb.ui.dlc', 'dkb.ui.pick_dlc'))
         self.form_rows = {}
         for i, (name, label_id, pick_id) in enumerate(rows):
             lab = self.label(grid, label_id)
@@ -522,6 +525,9 @@ class App:
         self.play_button = self.button(bar, 'ui.play', lambda: self.play(self.settings.dest), style='Accent.TButton')
         self.play_button.pack(side='right')
         self.button(bar, 'ui.open_folder', lambda: self.open_path(self.settings.dest)).pack(side='right', padx=(0, 8))
+        self.settings_button = self.button(bar, 'dkb.set.button', self.show_settings)
+        if self.game == 'bananza':   # the Settings page edits dkb.ini
+            self.settings_button.pack(side='right', padx=(0, 8))
         self.button(bar, 'ui.setup_again', lambda: self.show('form')).pack(side='left')
         self.home_title = ttk.Label(f, style='Title.TLabel', wraplength=620, justify='left')
         self.home_title.pack(anchor='w')
@@ -550,6 +556,72 @@ class App:
         self.update_button = ttk.Button(row, command=self.start_update, style='Accent.TButton')
         self.go_back_button = ttk.Button(row, command=self.go_back)
         return f
+
+    def build_settings(self):
+        """The Settings page: the INI_KEYS of <install folder>/dkb.ini, each with its current value and a hint."""
+        f = ttk.Frame(self.body)
+        bar = ttk.Frame(f)
+        bar.pack(side='bottom', fill='x', pady=(12, 0))
+        self.button(bar, 'dkb.set.save', self.save_settings, style='Accent.TButton').pack(side='right')
+        self.button(bar, 'dkb.set.open_ini', self.open_ini).pack(side='right', padx=(0, 8))
+        self.button(bar, 'ui.back', self.show_home).pack(side='left')
+        self.label(f, 'dkb.set.title', style='Title.TLabel').pack(anchor='w')
+        self.label(f, 'dkb.set.intro', wraplength=620, justify='left').pack(anchor='w', pady=(4, 8))
+        grid = ttk.Frame(f)
+        grid.pack(fill='x')
+        grid.columnconfigure(2, weight=1)
+        self.ini_vars, self.ini_old = {}, {}
+        for i, (key, _section, _default, choices, editable) in enumerate(INI_KEYS):
+            self.ini_vars[key] = tk.StringVar()
+            self.label(grid, 'dkb.set.label.' + key).grid(row=i, column=0, sticky='w', pady=2, padx=(0, 10))
+            ttk.Combobox(grid, textvariable=self.ini_vars[key], values=choices, width=14,
+                         state='normal' if editable else 'readonly').grid(row=i, column=1, sticky='w', pady=2)
+            hint = ttk.Label(grid, foreground=MUTED, wraplength=380, justify='left')
+            self.bind_text(hint, 'text', 'dkb.set.hint.' + key)
+            hint.grid(row=i, column=2, sticky='w', padx=(10, 0))
+            ttk.Label(grid, text='dkb.ini: ' + key, foreground=MUTED, font=(self.ui_font, 8)).grid(
+                row=i, column=3, sticky='w', padx=(10, 0))
+        self.settings_note = ttk.Label(f, wraplength=620, justify='left')
+        self.settings_note.pack(anchor='w', pady=(8, 0))
+        return f
+
+    def ini_text(self):
+        """The install folder's dkb.ini text, or the release's example when there is none yet."""
+        path = Path(self.settings.dest) / 'dkb.ini'
+        example = self.layout.ini_example
+        source = path if path.is_file() else example
+        return source.read_text(encoding='utf-8-sig') if source and source.is_file() else ''
+
+    def show_settings(self):
+        if self.process or self.update_running:
+            return
+        self.ini_old = ini_values(self.ini_text())
+        for key, value in self.ini_old.items():
+            self.ini_vars[key].set(value)
+        self.settings_note.configure(text='')
+        self.show('settings')
+
+    def save_settings(self):
+        path = Path(self.settings.dest) / 'dkb.ini'
+        new = {key: var.get() for key, var in self.ini_vars.items()}
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            ini.write(path.parent, None, self.layout.ini_example, 'dkb.ini', fallback='totk.ini',
+                      change=lambda text: ini_changes(text, self.ini_old, new))
+        except OSError as error:
+            self.settings_note.configure(text=self.cat('dkb.set.failed', path=path, detail=error))
+            return
+        self.ini_old = ini_values(self.ini_text())
+        self.settings_note.configure(text=self.cat('dkb.set.saved', path=path))
+
+    def open_ini(self):
+        path = Path(self.settings.dest) / 'dkb.ini'
+        if path.is_file():
+            if os.name == 'nt':
+                os.startfile(path)
+            else:
+                subprocess.Popen(['xdg-open', str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                 start_new_session=True)
 
     def build_update(self):
         f = ttk.Frame(self.body)
@@ -708,6 +780,7 @@ class App:
     def show_home(self):
         self.refresh_home()
         self.show('home')
+        self.ask_update()
 
     def refresh_home(self):
         if not self.launcher:
@@ -718,6 +791,7 @@ class App:
         self.refresh_amiibo()
         self.home_tools.configure(text=self.cat('ui.home_tools', version=self.layout.release, base=self.launcher.base))
         self.play_button.state(['!disabled' if state == 'ready' else 'disabled'])
+        self.settings_button.state(['disabled' if self.process or self.update_running else '!disabled'])
         id, params = self.update_line
         self.update_text.configure(text=self.cat(id, **params))
         notes = (self.offer.notes or '').strip() if self.offer and self.offer.direction > 0 else ''
@@ -752,9 +826,28 @@ class App:
         self.settings.check_updates = bool(self.check_var.get())
         self.settings.save(self.launcher.base)
         self.launcher.note(f'check at start: {"on" if self.settings.check_updates else "off"}')
+        self.schedule_check(False)
+
+    def schedule_check(self, error):
+        """Replace the pending timed check by one in next_check_ms(error); none when the setting is off."""
+        if self.check_timer is not None:
+            self.root.after_cancel(self.check_timer)
+            self.check_timer = None
+        if self.launcher and self.settings.check_updates and not self.closing:
+            self.check_timer = self.root.after(next_check_ms(error), self.timed_check)
+
+    def timed_check(self):
+        self.check_timer = None
+        if self.update_running or self.process:   # not under a running update or setup: try again later
+            self.schedule_check(True)
+        else:
+            self.check_now()
 
     def check_now(self):
         """The release check in the background: the home screen says what it found, and never waits for it."""
+        if self.check_timer is not None:   # a check by hand or at start replaces the timed one
+            self.root.after_cancel(self.check_timer)
+            self.check_timer = None
         self.update_line, self.offer, self.update_offered = ('ui.update_checking', {}), None, False
         self.check_button.state(['disabled'])
         self.refresh_home()
@@ -776,6 +869,53 @@ class App:
         self.update_line, self.update_offered = update_status(offer, error, self.launcher.allow_downgrade)
         self.check_button.state(['!disabled'])
         self.refresh_home()
+        self.schedule_check(error is not None)
+        if should_ask(offer, self.update_offered, self.settings.skip_tag, self.asked_tag):
+            self.ask_offer = offer
+            self.ask_update()
+
+    def ask_update(self):
+        """Open the update question for ask_offer when nothing else is going on: the home screen shows, and no setup run
+        or update is running. Otherwise it stays pending and show_home asks again when home shows."""
+        offer = self.ask_offer
+        if offer is None or self.screen != 'home' or self.process or self.update_running or self.closing:
+            return
+        self.ask_offer = None
+        self.asked_tag = offer.tag
+        dialog = tk.Toplevel(self.root)
+        dialog.title(self.cat('ui.update_ask_title'))
+        dialog.transient(self.root)
+        frame = ttk.Frame(dialog, padding=PAD)
+        frame.pack(fill='both', expand=True)
+        ttk.Label(frame, text=self.cat('ui.update_ask_title'), style='Sub.TLabel').pack(anchor='w')
+        ttk.Label(frame, text=self.cat('ui.update_ask_line', tag=offer.tag, current=self.layout.release),
+                  wraplength=520, justify='left').pack(anchor='w', pady=(6, 0))
+        notes = '\n'.join((offer.notes or '').strip().splitlines()[:12])[:800].strip()
+        if notes:
+            text = tk.Text(frame, height=8, width=70, wrap='word', font=(self.ui_font, 9), relief='flat')
+            text.insert('1.0', notes)
+            text.configure(state='disabled')
+            text.pack(fill='x', pady=(8, 0))
+
+        def close(then=None):
+            dialog.grab_release()
+            dialog.destroy()
+            if then:
+                then()
+
+        def skip():
+            self.settings.skip_tag = offer.tag
+            self.settings.save(self.launcher.base)
+            self.launcher.note(f'update to {offer.tag} skipped')
+
+        bar = ttk.Frame(frame)
+        bar.pack(fill='x', pady=(12, 0))
+        ttk.Button(bar, text=self.cat('ui.update_ask_now'), style='Accent.TButton',
+                   command=lambda: close(self.start_update)).pack(side='right')
+        ttk.Button(bar, text=self.cat('ui.update_ask_later'), command=close).pack(side='right', padx=(0, 8))
+        ttk.Button(bar, text=self.cat('ui.update_ask_skip'), command=lambda: close(skip)).pack(side='right', padx=(0, 8))
+        dialog.protocol('WM_DELETE_WINDOW', close)   # the window's X is Later
+        dialog.grab_set()
 
     def start_update(self):
         """Download, check and unpack the offered release in the background, then hand over to its window."""
@@ -1015,7 +1155,7 @@ class App:
     def form(self):
         return Form(base=self.vars['base'].get(), update=self.vars['update'].get(), keys=self.vars['keys'].get(),
                     lang=self.selected_lang(), dest=self.vars['dest'].get(), game=self.game,
-                    exefs=self.vars['exefs'].get(), romfs=self.vars['romfs'].get(), package=self.vars['package'].get(),
+                    exefs=self.vars['exefs'].get(), romfs=self.vars['romfs'].get(), package=self.vars['package'].get(), dlc=self.vars['dlc'].get(),
                     nup=self.vars['nup'].get(), fsr4=self.fsr4_choice(), fsr4fi=self.fsr4fi_choice(),
                     dlss=self.dlss_choice(), renhdrum=self.renhdrum_choice(),
                     wide_layouts=self.wide_layouts_var.get(), romfs_in_place=self.in_place_var.get())

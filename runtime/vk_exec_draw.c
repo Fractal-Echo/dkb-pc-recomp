@@ -6148,10 +6148,12 @@ static void gs_depth_count(int want, int drawn, uint32_t tris) {
 // about 12, and every end stores and reloads the 1080p targets (30.6 FPS against 50.6 with the same settings and no
 // depth pass, 58.2 FPS with the run shared). The order changes within a run only: the run's dispatches come after all
 // its vertex passes, which write only their own host buffers, and each depth pass still follows its dispatch.
-// 0 draws each one at once as before.
+// 0 draws each one at once as before. Unset, it is off on MoltenVK, the one driver where the fallback runs for every
+// player: on an M1 Pro with Homebrew's MoltenVK 1.4.2 the game crashed inside MoltenVK (libMoltenVK +0xb4208, a read
+// of 0x128) right after the first fallback runs, and DKB_GS_BATCH=0 got it into the game (#708, #769).
 static int gs_batch_on(void) {
     static int on = -1;
-    if (on < 0) on = cfg_bool("DKB_GS_BATCH");
+    if (on < 0) on = cfg_is_set("DKB_GS_BATCH") ? cfg_bool("DKB_GS_BATCH") : !vk_caps.moltenvk;
     return on;
 }
 
