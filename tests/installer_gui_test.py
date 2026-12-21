@@ -367,7 +367,7 @@ class CatalogTest(unittest.TestCase):
         self.assertIn('36.4', cat('ui.log_space', need='36.4', free='1.0'))
         self.assertEqual(cat('no.such.id'), 'no.such.id')
         self.assertIn('a, b', cat('check.release_incomplete', paths=['a', 'b']))
-        cat.set_language('de')   # unknown language falls back to English
+        cat.set_language('xx')   # unknown language falls back to English
         self.assertEqual(cat.lang, 'en')
 
     def test_describe_and_amount(self):

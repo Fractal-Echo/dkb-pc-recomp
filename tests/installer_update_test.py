@@ -982,9 +982,11 @@ class ReleaseToolTest(unittest.TestCase):
         out = Path(self.work.name) / 'launcher_text.h'
         self.m.launcher_header(out, 'dkb')
         text = out.read_text(encoding='ascii')
-        for key in self.m.LAUNCHER_TEXT:
-            for lang in ('EN', 'RU', 'ZH', 'IT'):
-                self.assertIn(f'#define LAUNCHER_{key.upper()}_{lang} L"', text)
+        from installer.guilogic import UI_LANGUAGES
+        self.assertIn(f'#define LAUNCHER_LANGS {len(UI_LANGUAGES)}', text)
+        for key in self.m.LAUNCHER_TEXT:   # one array per message, a string per window language
+            line = next(x for x in text.splitlines() if x.startswith(f'static const wchar_t *const LAUNCHER_{key.upper()}['))
+            self.assertEqual(line.count('L"'), len(UI_LANGUAGES), key)
         self.assertIn(f'#define LAUNCHER_REPO L"{update.REPO}"', text)
         self.assertNotIn('\\u000a', text)   # C allows no universal character name for a newline
         self.assertIn('\\n', text)

@@ -305,3 +305,4 @@ const char *ui_text_lang(const char *switch_code);
 // Portuguese, else English. Follows a live change of
 // the setting.
 const char *menu_text(UiTextId id);
+const char *menu_lang(void);   // the language menu_text uses now: a row code of ui_text.c ("en", "ja", "pt-BR"...)
