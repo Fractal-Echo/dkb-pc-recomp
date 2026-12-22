@@ -41,6 +41,7 @@
 #define STALL_MS 50                  // the device took nothing this long (at least 4 periods): the timer paces
 #define REOPEN_MS 3000               // the device took nothing this long: the output is closed and opened again
 #define REOPEN_MAX_MS 60000          // longest wait between two such attempts
+#define REOPEN_GOOD_MS 30000         // an output that played this long after it was opened starts over at REOPEN_MS
 #define SPLITTER_UNUSED 0xffffffffu
 #define dm_guest_write_prepare(p, n) ((void)(p), (void)(n))   // guest memory is plain host memory on Windows
 
@@ -66,6 +67,7 @@ typedef struct Mixer {
     uint64_t stalled_since; unsigned stall_reports;   // render thread: a stall long enough to log (audio_mixer_fill)
     uint64_t stall_seen, reopened_ns; unsigned reopen_wait_ms;   // render thread: when to open the output again
     _Atomic int reopening; void *reopen_thread;    // 1 while output_reopen owns the stream and its timing, 2 once done
+    uint64_t reopen_began; int reopen_said;        // render thread: a reopen that does not return is logged once
     uint64_t stall_test_ns;                        // DKB_AUDIO_STALL_TEST: from this time on requests are ignored
     char out_name[128]; uint64_t out_checked; unsigned out_moves;   // render thread: the device the output plays on
     _Atomic uint64_t pulled_ns;                    // kern_now_ns of the device's last request, 0 before the first
@@ -322,6 +324,8 @@ static void output_open(Mixer *m, int rate) {
         }
     }
 #endif
+    int secs = cfg_int("DKB_AUDIO_STALL_TEST");
+    if (secs > 0) m->stall_test_ns = kern_now_ns() + (uint64_t)secs * 1000000000ull;   // before the first request
     if (!SDL_ResumeAudioStreamDevice(m->stream)) {
         rt_log("audio: starting the output failed (%s): mixing without sound", SDL_GetError());
         SDL_DestroyAudioStream(m->stream);
@@ -329,8 +333,7 @@ static void output_open(Mixer *m, int rate) {
         return;
     }
     m->device_ok = 1;
-    int secs = cfg_int("DKB_AUDIO_STALL_TEST");
-    if (secs > 0) m->stall_test_ns = kern_now_ns() + (uint64_t)secs * 1000000000ull;
+    m->reopened_ns = kern_now_ns();   // a device that never asks at all counts as stalled from here
     output_timing(m, "opened");
 }
 
@@ -339,7 +342,11 @@ static void output_open(Mixer *m, int rate) {
 // stream goes first, since the ring has one reader. The ring's channel count stays; SDL converts it for the device.
 static void output_reopen(void *p) {
     Mixer *m = p;
+    const int say = m->stall_reports <= 20;
+    // Both calls can wait for the driver for as long as it hangs: the log shows which one did not return.
+    if (say) rt_log("audio: closing the output to open it again");
     if (m->stream) SDL_DestroyAudioStream(m->stream);
+    if (say) rt_log("audio: the output is closed; opening the default one");
     m->ready = 0;
     m->stall_test_ns = 0;
     atomic_store_explicit(&m->pulled_ns, 0, memory_order_release);
@@ -358,7 +365,14 @@ int audio_mixer_fill(AudioRenderer *r, uint64_t now, int64_t *have, int64_t *tar
     Mixer *m = r->mixer;
     if (!m || !m->device_ok || !atomic_load_explicit(&m->playing, memory_order_acquire)) return 0;
     int reopening = atomic_load_explicit(&m->reopening, memory_order_acquire);
-    if (reopening == 1) return 0;
+    if (reopening == 1) {
+        if (!m->reopen_said && now - m->reopen_began > 10000000000ull) {
+            m->reopen_said = 1;
+            rt_log("audio: opening the output again has not returned for 10 s: the audio driver hangs, and the game stays "
+                   "silent until it lets go");
+        }
+        return 0;
+    }
     if (reopening == 2) {
         plat_thread_join(m->reopen_thread);
         m->reopen_thread = NULL;
@@ -386,11 +400,13 @@ int audio_mixer_fill(AudioRenderer *r, uint64_t now, int64_t *have, int64_t *tar
         // from the moment the stall was seen here, so a PC that wakes from sleep gives its device the same time.
         uint64_t last = pulled ? pulled : m->reopened_ns;
         if (last && now > last && now - last > 1000000000ull) {
-            const char *name = m->stream ? SDL_GetAudioDeviceName(SDL_GetAudioStreamDevice(m->stream)) : NULL;
             if (!m->stalled_since) {
+                const char *name = m->stream ? SDL_GetAudioDeviceName(SDL_GetAudioStreamDevice(m->stream)) : NULL;
                 m->stalled_since = last;
                 m->stall_seen = now;
-                m->reopen_wait_ms = REOPEN_MS;
+                // An output that plays a moment after each opening and stops again keeps its longer waits.
+                if (!m->reopen_wait_ms || last - m->reopened_ns > REOPEN_GOOD_MS * 1000000ull)
+                    m->reopen_wait_ms = REOPEN_MS;
                 if (m->stall_reports++ < 20)
                     rt_log("audio: the output device '%s' has asked for nothing for %.1f s; the renderer keeps time on its "
                            "own", name ? name : "?", (now - last) / 1e9);
@@ -398,6 +414,8 @@ int audio_mixer_fill(AudioRenderer *r, uint64_t now, int64_t *have, int64_t *tar
             if (now - m->stall_seen > m->reopen_wait_ms * 1000000ull) {
                 m->stall_seen = now;
                 m->reopen_wait_ms = m->reopen_wait_ms * 2 < REOPEN_MAX_MS ? m->reopen_wait_ms * 2 : REOPEN_MAX_MS;
+                m->reopen_began = now;
+                m->reopen_said = 0;
                 atomic_store(&m->reopening, 1);
                 m->reopen_thread = plat_thread_new(output_reopen, m, "audio reopen");
                 if (!m->reopen_thread) atomic_store(&m->reopening, 0);
@@ -516,7 +534,17 @@ void audio_mixer_set_running(AudioRenderer *r, int running) {
 void audio_mixer_close(AudioRenderer *r) {
     Mixer *m = r->mixer;
     if (!m) return;
-    if (m->reopen_thread) plat_thread_join(m->reopen_thread);
+    if (m->reopen_thread) {
+        int away = kern_core_away();
+        int done = plat_thread_join_ns(m->reopen_thread, 3000000000ull);
+        kern_core_back(&away);
+        if (!done) {   // it still uses the mixer: leave both to the driver that does not let go
+            rt_log("audio: the renderer closes while the audio driver hangs; its mixer stays allocated");
+            atomic_store(&m->playing, 0);
+            r->mixer = NULL;
+            return;
+        }
+    }
     if (m->stream) SDL_DestroyAudioStream(m->stream);   // closes the device and waits for the callback to finish
     if (m->device_ok) SDL_QuitSubSystem(SDL_INIT_AUDIO);
     for (int i = 0; i < m->nsplit; i++) free(m->split[i].ids);
