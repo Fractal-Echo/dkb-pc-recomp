@@ -324,7 +324,8 @@ static void output_open(Mixer *m, int rate) {
         }
     }
 #endif
-    int secs = cfg_int("DKB_AUDIO_STALL_TEST");
+    const char *stall = cfg_get("DKB_AUDIO_STALL_TEST");
+    int secs = stall ? atoi(stall) : 0;
     if (secs > 0) m->stall_test_ns = kern_now_ns() + (uint64_t)secs * 1000000000ull;   // before the first request
     if (!SDL_ResumeAudioStreamDevice(m->stream)) {
         rt_log("audio: starting the output failed (%s): mixing without sound", SDL_GetError());
