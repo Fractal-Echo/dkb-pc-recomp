@@ -16,13 +16,13 @@ DKB Recomp 0.7.2: a static recompilation of *Donkey Kong Bananza* (Switch 2) to 
 
 ### Menu and logs
 - **The settings menu and the overlay speak Italian (thanks alewe).**
-- **Audio (#762, thanks @icaromiguelxbox-art)**: the log says when the audio output moves to another device (a DualSense on USB that reconnects can become Windows' default output, and the sound goes to the controller), and when the output device stops asking for audio and starts again.
+- **Sound that stopped until a restart (#762, thanks @icaromiguelxbox-art)**: some outputs (an HDMI screen, for one) stop asking the game for audio after a while, and the game stayed silent from then on. It now closes the output and opens it again after 3 seconds, and keeps trying at longer intervals. The log says when that happens, and when the output moves to another device (a DualSense on USB that reconnects can become Windows' default output, and the sound goes to the controller).
 - **AMD GPU resets (#776, thanks @gagawawa)**: when AMD's Windows driver resets a hung GPU it returns `VK_ERROR_UNKNOWN`, and the log now gets the same report as a lost device: the GPU breadcrumbs that say which submission hung, and the video memory in use.
 - **`DKB_GS_EMULATE=1`** runs the macOS geometry fallback on a GPU that has a geometry stage, so it can be tested on Windows.
 
 ## Issues fixed or answered
 
-#762 (logging), #776 (logging), #778. Still waiting on players: #450, #769, #775, #776 (`fmz = 0`).
+#762, #776 (logging), #778. Still waiting on players: #450, #769, #775, #776 (`fmz = 0`).
 
 ## Thanks
 
